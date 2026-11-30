@@ -23,19 +23,19 @@ r.units;  // [{ label: 'nǐ', kind: 'syllable', score, expected: 'tone 3', heard
 
 ## How the default scores
 
-No model: MFCCs (mean/variance-normalised, deltas) of the attempt are aligned to the reference by DTW, trying a few vocal-tract warps so a different voice still matches. The distance is compared with the distances to the `competitors`, so the score says "closer to the target than to other words", which does not depend on the microphone or the speaker. For Mandarin, F0 contours (YIN, in semitones from the speaker's own median) are compared syllable by syllable with the reference recording (which already carries tone sandhi), or with textbook tone shapes when there is none. Japanese targets are split into morae (ッ, ン and ー count as their own).
+No model: MFCCs (mean/variance-normalised, deltas) of the attempt are aligned to the reference by DTW, trying a few vocal-tract warps so a different voice still matches. The distance is compared with the distances to the `competitors`, so the score says "closer to the target than to other words", which does not depend on the microphone or the speaker. Units (syllables, morae) are cut in the reference at energy valleys with a prior of similar lengths and carried over to the attempt by the alignment; each unit is scored by how much better the target explains its stretch of the attempt than the other words do, length morae (ッ, ン, ー) also by their duration, and one clearly wrong unit caps the word's score. For Mandarin, F0 contours (YIN, in semitones from the speaker's own median) are compared syllable by syllable with the reference recording (which already carries tone sandhi), or with textbook tone shapes when there is none. Japanese targets are split into morae (ッ, ン and ー count as their own).
 
 ## How well it works
 
-On a reproducible set built from the macOS voices (eight voices as learners against a ninth as the teacher, 14 Mandarin words and 16 Japanese words or kana, clean, voice-shifted, noisy and spliced; [docs/evaluation.md](docs/evaluation.md)):
+On a reproducible set built from the macOS voices (Mandarin: one voice as the teacher, a Taiwan Mandarin voice and both voices at other speaking rates as learners; Japanese: one voice in three speaking styles; clean, voice-shifted, noisy, spliced, with near misses: one syllable or mora swapped, one tone changed, a long mora dropped; [docs/evaluation.md](docs/evaluation.md)):
 
 | at tolerance | right word passes | other word passes | one unit wrong passes |
 |---|---|---|---|
-| 0.25 | 98% | 0% | 31% |
-| 0.5 (default) | 100% | 2% | 81% |
-| 0.75 | 100% | 16% | 92% |
+| 0.25 | 74% | 0% | 11% |
+| 0.5 (default) | 98% | 3% | 60% |
+| 0.75 | 100% | 22% | 90% |
 
-The right word outscores every other word 99% of the time (ROC area 1 against other words; 0.849 between right and one-unit-wrong words made the same way), and the lowest-scoring unit is the wrong one in 77% of near misses (chance: 42%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see [issue #1](https://github.com/thorwhalen/speech-match/issues/1)).
+The right word outscores every other word 96% of the time (ROC area 0.998); between a right word and one with a unit wrong, made the same way, the ROC area is 0.896. Each unit in `units` carries its `span` in the attempt (boundaries within 17 ms of the truth on average), and the lowest-scoring unit is the wrong one in 86% of near misses (chance: 45%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see [issue #1](https://github.com/thorwhalen/speech-match/issues/1)).
 
 ## The seam
 

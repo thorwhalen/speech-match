@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CliError, run } from '../src/cli/cli';
-import { pickSubstitute, saveSet, seedOf, writeWav } from '../src/node';
+import { firstOfEachKey, parseVoiceList, pickSubstitute, saveSet, seedOf, writeWav } from '../src/node';
 import { synth } from './synth';
 
 describe('TTS set helpers', () => {
@@ -20,6 +20,17 @@ describe('TTS set helpers', () => {
   it('throws when every pool unit is in the word', () => {
     expect(() => pickSubstitute([u('a'), u('b')], [u('a'), u('b')], 0, 0)).toThrow(/already in the word/);
     expect(() => pickSubstitute([], [u('a')], 0, 0)).toThrow(/empty pool/);
+  });
+  it('parses the say voice list, names with spaces and parentheses included', () => {
+    const listing = 'Kyoko               ja_JP    # こんにちは! 私の名前はKyokoです。\nEddy (Chinese (China mainland)) zh_CN    # 你好！我叫Eddy。\nnot a voice line\n';
+    expect(parseVoiceList(listing)).toEqual([{ name: 'Kyoko', locale: 'ja_JP' }, { name: 'Eddy (Chinese (China mainland))', locale: 'zh_CN' }]);
+    const wide = 'Eddy (Chinese (China mainland))  zh_CN    # 你好！\n';
+    expect(parseVoiceList(wide)).toEqual([{ name: 'Eddy (Chinese (China mainland))', locale: 'zh_CN' }]);
+  });
+  it('keeps the first of each key and names the duplicates (voices that fall back to the default)', () => {
+    const r = firstOfEachKey(['Tingting', 'Eddy', 'Meijia', 'Flo'], (v) => (v === 'Meijia' ? 'b' : 'a'));
+    expect(r.kept).toEqual(['Tingting', 'Meijia']);
+    expect(r.dropped).toEqual([{ item: 'Eddy', sameAs: 'Tingting' }, { item: 'Flo', sameAs: 'Tingting' }]);
   });
   it('seeds from the clip id alone', () => {
     expect(seedOf('zh/eddy/nihao/noise')).toBe(seedOf('zh/eddy/nihao/noise'));

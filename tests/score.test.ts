@@ -40,6 +40,27 @@ describe('score', () => {
     const r = await score(ref, { text: 'ma1 ma1', lang: 'zh', reference: ref, competitors: [mk(B)] });
     expect(r.units).toHaveLength(2);
     expect(r.units[0]).toMatchObject({ label: 'ma1', kind: 'syllable' });
+    // Each unit says where it is in the attempt: in order, inside the clip.
+    const [a, b] = r.units.map((u) => u.span!);
+    expect(a![0]).toBeLessThan(a![1]);
+    expect(a![1]).toBeLessThanOrEqual(b![0] + 0.011);
+    expect(b![1]).toBeLessThanOrEqual(ref.samples.length / ref.sampleRate + 0.011);
+  });
+
+  it('caps the word score when one unit is clearly wrong', async () => {
+    const twoPart = (second: [number, number]) => {
+      const p1 = synth({ from: [700, 1200], to: [700, 1200], f0: [140, 140], seconds: 0.35 }, 16000, 0);
+      const p2 = synth({ from: second, to: second, f0: [140, 140], seconds: 0.35 }, 16000, 0);
+      const pad = new Float32Array(3200);
+      return { samples: Float32Array.from([...pad, ...p1.samples, ...p2.samples, ...pad]), sampleRate: 16000 };
+    };
+    const reference = twoPart([300, 2300]);
+    const competitors = [twoPart([500, 900]), mk(B), mk(C)];
+    const target = { text: 'カメ', lang: 'ja', reference, competitors };
+    const right = await score(twoPart([310, 2250]), target);
+    const wrong = await score(twoPart([500, 900]), target);
+    expect(right.score).toBeGreaterThan(wrong.score);
+    expect(wrong.units[1]!.score).toBeLessThan(wrong.units[0]!.score);
   });
 });
 
