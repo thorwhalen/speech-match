@@ -1,0 +1,32 @@
+{
+  "name": "speech-match",
+  "version": "0.1.0",
+  "description": "Score a spoken word or syllable against a target, in the browser, with tunable tolerance: score(audio, target, {tolerance}) -> {score, per-unit detail}. Zero-download default (MFCC + DTW against a reference clip, cohort-normalised, plus Mandarin tone contours); the scorer is a pluggable argument.",
+  "author": "Thor Whalen",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=20" },
+  "repository": { "type": "git", "url": "git+https://github.com/thorwhalen/speech-match.git" },
+  "homepage": "https://github.com/thorwhalen/speech-match#readme",
+  "keywords": ["pronunciation", "speech", "dtw", "mfcc", "mandarin", "tones", "japanese", "kana", "language-learning", "browser"],
+  "bin": { "speech-match": "./dist/cli/main.js" },
+  "files": ["dist", "docs", "README.md", "LICENSE"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./browser": { "types": "./dist/browser/index.d.ts", "import": "./dist/browser/index.js" },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsup": "^8.5.0",
+    "typescript": "~5.8.2",
+    "vitest": "^3.2.4"
+  }
+}
