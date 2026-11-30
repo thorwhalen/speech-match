@@ -5,7 +5,7 @@
  * evaluating a scorer on a labelled set, `speech-match/node` WAV files, sets on disk and the macOS TTS set builder.
  */
 export { score, DEFAULT_TOLERANCE, type ScoreArgs } from './score';
-export { adaptTolerance, type AdaptOptions } from './adapt';
+export { adaptTolerance, type AdaptOptions, type AdaptRecord } from './adapt';
 export { createTemplateScorer, TEMPLATE_DEFAULTS, type TemplateConfig } from './scorers';
 export { unitsOf, parsePinyin, parseMorae, spokenTones } from './units';
 export type { Audio, MatchResult, Scorer, ScoreOptions, Target, UnitScore } from './types';

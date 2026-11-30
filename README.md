@@ -49,7 +49,9 @@ const r = await score(attempt, target, { tolerance: adaptTolerance(history) });
 history.push({ pass: r.pass });
 ```
 
-It replays the history as a 2-down 1-up staircase (two passes in a row tighten, a fail loosens, the step halves at each reversal), which settles where this learner passes about 71% of the time. It is pure: the app stores nothing but the passes; whether the history is one word's, one lesson's or everything is the app's choice. `start`, `min`, `max`, `step`, `minStep`, `down` and `up` are options.
+It replays the history as a 2-down 1-up staircase: two passes in a row tighten by a step, a fail loosens by a step, the step halves at each reversal and doubles again after three moves the same way (so it follows a learner who improves). It settles where this learner passes about 71% of the time: even a "broad" app will then fail roughly one attempt in three, which is what keeps it informative. For a gentler target raise `down` (`down: 3` settles at about 79% passes; `down: 1` at 50%). Defaults: `start` 0.5, `min` 0.15, `max` 0.85, `step` 0.1, `minStep` 0.025, `down` 2, `up` 1, `growAfter` 3.
+
+It is pure: the app stores the passes it already has, and chooses the scope (one word's history, a lesson's, everything). A record may carry the `tolerance` it was scored at: if the learner picked a tolerance by hand, the staircase restarts from there.
 
 ## The seam
 

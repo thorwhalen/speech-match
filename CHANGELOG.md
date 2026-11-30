@@ -2,7 +2,7 @@
 
 ## 0.4.0
 
-- `adaptTolerance(history, options)`: the next tolerance from the learner's own passes and fails (a 2-down 1-up staircase, Levitt 1971), settling where the learner passes about 71% of the time. Pure; `tolerance` stays the only knob of `score`.
+- `adaptTolerance(history, options)`: the next tolerance from the learner's own passes and fails (a 2-down 1-up staircase, Levitt 1971, with PEST-style step growth to follow a learner who improves), settling where the learner passes about 71% of the time. Records may carry the tolerance they were scored at (a hand-picked tolerance restarts the staircase). Pure; `tolerance` stays the only knob of `score`.
 
 ## 0.3.0
 
