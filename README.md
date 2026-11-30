@@ -35,7 +35,7 @@ On a reproducible set built from the macOS voices (eight voices as learners agai
 | 0.5 (default) | 100% | 2% | 81% |
 | 0.75 | 100% | 16% | 92% |
 
-The right word outscores every other word 99% of the time (ROC area 1.0 against other words, 0.96 against near misses), and the lowest-scoring unit is the wrong one in 77% of near misses (chance: 42%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see the issues).
+The right word outscores every other word 99% of the time (ROC area 1 against other words; 0.849 between right and one-unit-wrong words made the same way), and the lowest-scoring unit is the wrong one in 77% of near misses (chance: 42%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see [issue #1](https://github.com/thorwhalen/speech-match/issues/1)).
 
 ## The seam
 
