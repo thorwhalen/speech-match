@@ -1,14 +1,13 @@
 /**
  * Cut a stretch of speech into `n` units (syllables, morae) where the boundaries are likely: at
- * energy valleys and at fast spectral change, with a prior that units are of similar length
- * (morae are near-isochronous; Mandarin syllables roughly so). A small dynamic programme over cut
- * positions; no model. Used on the REFERENCE clip, whose units the DTW path then carries over to
- * the attempt.
+ * energy valleys (and, if weighted, at fast spectral change), with a prior that units are of
+ * similar length (morae are near-isochronous; Mandarin syllables roughly so). A small dynamic
+ * programme over cut positions; no model. Used on the REFERENCE clip, whose units the DTW path then
+ * carries over to the attempt. On the TTS evaluation set, energy alone did better than energy plus
+ * spectral change, so the scorer's default weight for change is 0.
  */
 
 export interface SegmentOptions {
-  /** Weight of spectral change against energy in the boundary score. Default 1. */
-  change?: number;
   /** Weight of the equal-length prior. Default 1.5. */
   lengthPrior?: number;
   /** Shortest unit, frames. Default 3. */
@@ -29,6 +28,7 @@ const zscore = (xs: number[]) => {
 export function boundaryCost(energy: ArrayLike<number>, feats: Float64Array[], { change = 1, dims = 12 }: { change?: number; dims?: number } = {}): number[] {
   const n = feats.length;
   const logE = Array.from({ length: n }, (_, f) => Math.log((energy[f] ?? 0) + 1e-6));
+  if (!change) return zscore(logE);
   const delta = Array.from({ length: n }, (_, f) => {
     const a = feats[Math.max(0, f - 1)]!;
     const b = feats[Math.min(n - 1, f + 1)]!;

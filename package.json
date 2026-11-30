@@ -11,7 +11,7 @@
   "homepage": "https://github.com/thorwhalen/speech-match#readme",
   "keywords": ["pronunciation", "speech", "dtw", "mfcc", "mandarin", "tones", "japanese", "kana", "language-learning", "browser"],
   "bin": { "speech-match": "./dist/cli/main.js" },
-  "files": ["dist", "docs", "README.md", "LICENSE"],
+  "files": ["dist", "docs", "README.md", "CHANGELOG.md", "LICENSE"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./browser": { "types": "./dist/browser/index.d.ts", "import": "./dist/browser/index.js" },

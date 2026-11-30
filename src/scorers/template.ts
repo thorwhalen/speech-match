@@ -49,7 +49,7 @@ export interface TemplateConfig {
   passSpan: number;
   /** Seconds of silence assumed to wrap the speech: a clip with no speech scores 0. */
   minSpeechFrames: number;
-  /** Reference segmentation into units: weight of spectral change vs energy, and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
+  /** Reference segmentation into units: weight of spectral change vs energy (0: energy valleys only), and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
   segChange: number;
   segLengthPrior: number;
   segLengthPriorMora: number;
@@ -57,7 +57,7 @@ export interface TemplateConfig {
   unitLo: number;
   unitHi: number;
   unitSpan: number;
-  /** Length morae (ッ, ン, ー): relative duration (attempt vs reference) at or above which the length is right, and below which it scores 0 at tolerance 0 (halved at tolerance 1). */
+  /** Length morae (ッ, ン, ー): their duration relative to the word's plain morae, attempt over reference (see `lengthMoraRatios`), at or above which the length is right, and below which it scores 0 at tolerance 0 (halved at tolerance 1). */
   durOk: number;
   durMin: number;
   /** The word score is capped at the worst unit's score plus this slack (plus `unitSlackSpan` x tolerance): one clearly wrong unit fails the word. */
@@ -227,8 +227,29 @@ const meanOver = (xs: ArrayLike<number>, from: number, to: number) => {
 };
 
 /**
- * Per-unit scores. The REFERENCE's speech is cut into units at energy valleys and spectral changes
- * (`segment`); the DTW path carries each unit over to the attempt frames that answer it (its `span`).
+ * For each length mora (ー, ッ, ン), how long it lasts in the attempt compared with the reference,
+ * both measured against the word's PLAIN morae (not the whole word, which shrinks by exactly the
+ * missing beat when one is dropped: ノト for ノート). A long vowel is measured with the mora it
+ * lengthens (ノー together), ッ and ン alone. 1 = same proportion as the reference; undefined when
+ * the unit is not a length mora or the word has no plain mora to compare with.
+ */
+function lengthMoraRatios(specs: ReturnType<typeof unitsOf>, where: Array<{ a: number; b: number; i0: number; i1: number; is: number[] }>): Array<number | undefined> {
+  return specs.map((s, u) => {
+    if (!s.mora || s.mora === 'plain') return undefined;
+    const region = s.mora === 'long' && u > 0 ? [u - 1, u] : [u];
+    const plain = specs.flatMap((x, k) => (x.mora === 'plain' && !region.includes(k) && where[k]!.b > where[k]!.a && where[k]!.is.length ? [k] : []));
+    if (!plain.length) return undefined;
+    const attLen = (ks: number[]) => Math.max(...ks.map((k) => where[k]!.i1)) - Math.min(...ks.map((k) => where[k]!.i0)) + 1;
+    const refLen = (ks: number[]) => Math.max(...ks.map((k) => where[k]!.b)) - Math.min(...ks.map((k) => where[k]!.a));
+    const attPlain = plain.reduce((sum, k) => sum + attLen([k]), 0) / plain.length;
+    const refPlain = plain.reduce((sum, k) => sum + refLen([k]), 0) / plain.length;
+    return attLen(region) / attPlain / (refLen(region) / refPlain);
+  });
+}
+
+/**
+ * Per-unit scores. The REFERENCE's speech is cut into units at energy valleys with an equal-length
+ * prior (`segment`); the DTW path carries each unit over to the attempt frames that answer it (its `span`).
  * A unit's score is its cohort ratio: its cost against the target over those frames, divided by the
  * competitors' median cost over the same frames (GOP-like: how much better the target explains this
  * stretch than other words do). Length morae (ッ, ン, ー) also need their duration; Mandarin
@@ -250,7 +271,6 @@ function unitScores(
   if (specs.length <= 1) return specs.map((s) => ({ label: s.label, kind: s.kind, score: acoustic, span: secs(0, attLen - 1) }));
   const n = specs.length;
   const refFeats = ref.feats.get(1)!;
-  const refLen = refFeats.length;
   const lengthPrior = specs.some((x) => x.kind === 'mora') ? cfg.segLengthPriorMora : cfg.segLengthPrior;
   const edges = segment(boundaryCost(ref.rms.subarray(ref.from, ref.to + 1), refFeats, { change: cfg.segChange }), n, { lengthPrior });
   const T = frameCosts(best, attLen);
@@ -259,12 +279,17 @@ function unitScores(
   const wordT = meanOver(T, 0, attLen - 1);
   const isZh = (target.lang ?? '').toLowerCase().startsWith('zh');
   const expectedTones = isZh && target.text ? spokenTones(parsePinyin(target.text), target.hanzi) : [];
-  return specs.map((s, u) => {
+  // Where each unit is: its reference frames [a, b) and the attempt frames [i0, i1] the path matches to them.
+  const where = specs.map((_, u) => {
     const a = edges[u]!;
     const b = edges[u + 1]!;
     const is = best.path.filter(([, j]) => j >= a && j < b).map(([i]) => i);
-    const i0 = is.length ? Math.min(...is) : 0;
-    const i1 = is.length ? Math.max(...is) : attLen - 1;
+    return { a, b, is, i0: is.length ? Math.min(...is) : 0, i1: is.length ? Math.max(...is) : attLen - 1 };
+  });
+  const durations = lengthMoraRatios(specs, where);
+  return specs.map((s, u) => {
+    const { a, b, is, i0, i1 } = where[u]!;
+    if (b <= a) return { label: s.label, kind: s.kind, score: acoustic }; // a reference too short to give this unit a frame
     const unitT = meanOver(T, i0, i1);
     let local: number;
     if (C.length) {
@@ -275,9 +300,8 @@ function unitScores(
       const rel = wordT > 0 ? unitT / wordT : 1;
       local = clamp01(acoustic * (1.15 - 0.15 * rel) - Math.max(0, rel - 1.4) * 0.3);
     }
-    if (s.mora && s.mora !== 'plain' && b > a) {
-      // A length mora that is cut short (ノト for ノート) aligns with very few attempt frames.
-      const d = ((i1 - i0 + 1) / attLen) / ((b - a) / refLen);
+    const d = durations[u];
+    if (d !== undefined) {
       const lo = cfg.durMin * (1 - 0.5 * tolerance);
       local *= clamp01((d - lo) / Math.max(1e-6, cfg.durOk - lo));
     }

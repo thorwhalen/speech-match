@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { score } from '../src';
+import { createTemplateScorer, DEFAULT_TOLERANCE, score, TEMPLATE_DEFAULTS } from '../src';
 import { classifyTone, contour, semitoneTrack } from '../src/dsp/tone';
 import { pitchTrack } from '../src/dsp/yin';
 import { synth } from './synth';
@@ -54,13 +54,18 @@ describe('score', () => {
       const pad = new Float32Array(3200);
       return { samples: Float32Array.from([...pad, ...p1.samples, ...p2.samples, ...pad]), sampleRate: 16000 };
     };
-    const reference = twoPart([300, 2300]);
-    const competitors = [twoPart([500, 900]), mk(B), mk(C)];
-    const target = { text: 'カメ', lang: 'ja', reference, competitors };
+    // The competitors share neither half, so the whole-word comparison still prefers the target:
+    // only the unit check can see that the second half is wrong.
+    const target = { text: 'カメ', lang: 'ja', reference: twoPart([300, 2300]), competitors: [mk(B), mk(C), synth({ from: [450, 800], to: [450, 800], f0: [140, 140] })] };
+    const wrongAttempt = twoPart([500, 900]);
+    const capped = await score(wrongAttempt, target);
+    const uncapped = await score(wrongAttempt, target, { scorer: createTemplateScorer({ unitSlack: 10 }) });
+    const { unitSlack, unitSlackSpan } = TEMPLATE_DEFAULTS;
+    expect(capped.score).toBeLessThan(uncapped.score);
+    expect(capped.score).toBeCloseTo((capped.detail.worstUnit as number) + unitSlack + unitSlackSpan * DEFAULT_TOLERANCE, 6);
+    expect(capped.units[1]!.score).toBeLessThan(capped.units[0]!.score);
     const right = await score(twoPart([310, 2250]), target);
-    const wrong = await score(twoPart([500, 900]), target);
-    expect(right.score).toBeGreaterThan(wrong.score);
-    expect(wrong.units[1]!.score).toBeLessThan(wrong.units[0]!.score);
+    expect(right.score).toBeGreaterThan(capped.score);
   });
 });
 

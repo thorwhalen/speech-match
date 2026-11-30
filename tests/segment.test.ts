@@ -16,5 +16,6 @@ describe('segment', () => {
     expect(segment(flat, 3)).toEqual([0, 20, 40, 60]);
     expect(segment(flat, 1)).toEqual([0, 60]);
     expect(segment([0, 0, 0], 2)).toEqual([0, 2, 3]);
+    expect(segment([0, 0], 4)).toEqual([0, 1, 1, 2, 2]); // fewer frames than units: empty units, said in the docstring
   });
 });

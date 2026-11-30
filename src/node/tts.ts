@@ -211,6 +211,10 @@ export function makeTtsSet(outDir: string, opts: MakeTtsSetOptions = {}): { clip
     const candidates = [L.reference, ...listed.sort((p, q) => Number(p.includes('(')) - Number(q.includes('(')))];
     const probe = L.words[0]!.hanzi ?? L.words[0]!.text;
     const { kept, dropped } = firstOfEachKey(candidates, (v) => createHash('sha1').update(new Uint8Array(say(v, probe).samples.buffer)).digest('hex'));
+    // A plain-named voice identical to the reference means one of the two is a fallback: if the reference is
+    // the one not installed, the "teacher" is really the default voice and the real one was just dropped.
+    const twin = dropped.find((d) => d.sameAs === L.reference && !d.item.includes('('));
+    if (twin) throw new Error(`${lang}: the reference voice ${L.reference} speaks exactly like ${twin.item}; one of them is not installed. Install it (System Settings > Accessibility > Spoken Content > Manage Voices) or pick another reference.`);
     voicesUsed[lang] = { distinct: kept, dropped: dropped.map((d) => `${d.item} (= ${d.sameAs})`) };
     for (const d of dropped) opts.onProgress?.(`${lang}: dropped ${d.item}: it speaks exactly like ${d.sameAs} (not installed?)`);
     const speakers = kept.flatMap((voice) => Object.entries(styles).filter(([st]) => !(voice === L.reference && st === 'normal')).map(([st, args]) => ({ voice, args, name: `${slug(voice)}-${st}` })));
