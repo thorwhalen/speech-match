@@ -37,6 +37,20 @@ On a reproducible set built from the macOS voices (Mandarin: one voice as the te
 
 The right word outscores every other word 96% of the time (ROC area 0.998); between a right word and one with a unit wrong, made the same way, the ROC area is 0.902. Each unit in `units` carries its `span` in the attempt (on spliced clips with known boundaries, 17 ms from the truth on average), and the lowest-scoring unit is the wrong one in 87% of near misses (chance: 45%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see [issue #1](https://github.com/thorwhalen/speech-match/issues/1)).
 
+## Adaptive tolerance
+
+`adaptTolerance(history)` picks the next tolerance from the learner's own passes and fails, so a word a learner has mastered is judged more strictly and one they keep missing more broadly:
+
+```ts
+import { adaptTolerance, score } from 'speech-match';
+
+const history = attemptsAt(word);                 // [{ pass: true }, { pass: false }, ...] oldest first, kept by your app
+const r = await score(attempt, target, { tolerance: adaptTolerance(history) });
+history.push({ pass: r.pass });
+```
+
+It replays the history as a 2-down 1-up staircase (two passes in a row tighten, a fail loosens, the step halves at each reversal), which settles where this learner passes about 71% of the time. It is pure: the app stores nothing but the passes; whether the history is one word's, one lesson's or everything is the app's choice. `start`, `min`, `max`, `step`, `minStep`, `down` and `up` are options.
+
 ## The seam
 
 The scorer is a keyword argument: `score(audio, target, { scorer })`, a function `(audio, target, { tolerance }) => MatchResult | Promise<MatchResult>`. `createTemplateScorer({...})` exposes every tunable of the default. A model-backed scorer (a CTC phone recogniser used GOP-style) is the planned second one: see [docs/research.md](docs/research.md) and the issues.

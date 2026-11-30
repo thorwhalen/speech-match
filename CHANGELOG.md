@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- `adaptTolerance(history, options)`: the next tolerance from the learner's own passes and fails (a 2-down 1-up staircase, Levitt 1971), settling where the learner passes about 71% of the time. Pure; `tolerance` stays the only knob of `score`.
+
 ## 0.3.0
 
 - Per-unit detail from real boundaries: the reference is cut into syllables or morae at energy valleys with an equal-length prior, each unit carries its `span` (seconds) in the attempt, units are scored against the competitors over the same stretch of the attempt, and length morae (ッ, ン, ー) are checked by duration.
