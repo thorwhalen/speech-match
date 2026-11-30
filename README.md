@@ -25,7 +25,17 @@ r.units;  // [{ label: 'nǐ', kind: 'syllable', score, expected: 'tone 3', heard
 
 No model: MFCCs (mean/variance-normalised, deltas) of the attempt are aligned to the reference by DTW, trying a few vocal-tract warps so a different voice still matches. The distance is compared with the distances to the `competitors`, so the score says "closer to the target than to other words", which does not depend on the microphone or the speaker. For Mandarin, F0 contours (YIN, in semitones from the speaker's own median) are compared syllable by syllable with the reference recording (which already carries tone sandhi), or with textbook tone shapes when there is none. Japanese targets are split into morae (ッ, ン and ー count as their own).
 
-Checked on macOS text-to-speech voices (not committed): another voice saying the right word outscored a wrong word 23/24 times for 8 Mandarin words and 30/30 for 10 single katakana; a spoken kana against the same kana SUNG in a song ranked right 20/24 but passes only 14/24 (and 6/24 of the wrong ones pass): sung references are a weak match for speech. Read these as smoke tests, not accuracy: real learners are harder.
+## How well it works
+
+On a reproducible set built from the macOS voices (eight voices as learners against a ninth as the teacher, 14 Mandarin words and 16 Japanese words or kana, clean, voice-shifted, noisy and spliced; [docs/evaluation.md](docs/evaluation.md)):
+
+| at tolerance | right word passes | other word passes | one unit wrong passes |
+|---|---|---|---|
+| 0.25 | 98% | 0% | 31% |
+| 0.5 (default) | 100% | 2% | 81% |
+| 0.75 | 100% | 16% | 92% |
+
+The right word outscores every other word 99% of the time (ROC area 1.0 against other words, 0.96 against near misses), and the lowest-scoring unit is the wrong one in 77% of near misses (chance: 42%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see the issues).
 
 ## The seam
 
@@ -33,10 +43,16 @@ The scorer is a keyword argument: `score(audio, target, { scorer })`, a function
 
 ## CLI
 
-`speech-match attempt.wav reference.wav --text "ma1" --lang zh --against other.wav` prints the result as JSON (16-bit wav).
+```bash
+speech-match score attempt.wav reference.wav --text "ma1" --lang zh --against other.wav   # the result as JSON (16-bit wav)
+speech-match make-tts-set ~/.local/share/speech-match/sets/tts-macos                     # macOS: an evaluation set from the system voices
+speech-match evaluate ~/.local/share/speech-match/sets/tts-macos                         # ROC, pass rates per tolerance, wrong-unit localisation
+```
+
+`evaluate` works on any set folder (`set.json` + WAVs), e.g. your own recordings; `speech-match/node` has `loadSet`, `saveSet`, `readWav`, `writeWav`, and `evaluate()` itself is in the core.
 
 ## Develop
 
 ```bash
-npm install && npm test        # SPEECH_MATCH_FIXTURES=<folder of lang_voice_word.wav> also runs the real-speech check
+npm install && npm test        # SPEECH_MATCH_SET=<set folder> also runs the evaluation-set check
 ```
