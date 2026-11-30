@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.3.0
+
+- Per-unit detail from real boundaries: the reference is cut into syllables or morae at energy valleys with an equal-length prior, each unit carries its `span` (seconds) in the attempt, units are scored against the competitors over the same stretch of the attempt, and length morae (ッ, ン, ー) are checked by duration.
+- One clearly wrong unit caps the word's score (`unitSlack`, `unitSlackSpan`): most near misses (one unit wrong) now fail at the default tolerance. Stricter than 0.2 at low tolerance, especially for Japanese.
+- `evaluate` reports unit-boundary error (ms) against known spans.
+- `make-tts-set` uses only voices that really differ: `say` lists voices that are not installed and silently speaks them with the default voice. It discovers voices per locale (`TtsLanguage.locales`, now required; `attempts` is optional), drops duplicates by name, refuses a reference that sounds like another plain-named voice, adds speaking-rate styles, and adds natural near misses (one tone changed, a length mora dropped). Numbers from 0.2's set measured one speaker against itself; they are replaced.
+- New `TemplateConfig` fields: `segChange`, `segLengthPrior`, `segLengthPriorMora`, `unitLo`, `unitHi`, `unitSpan`, `durOk`, `durMin`, `unitSlack`, `unitSlackSpan`, `toneInUnit`.
+
+## 0.2.0
+
+- Evaluation: `speech-match/eval` (`evaluate`, metrics, degradations), `speech-match/node` (WAV, sets on disk, macOS TTS set builder), CLI `evaluate` and `make-tts-set`.
+
+## 0.1.x
+
+- `score(audio, target, { tolerance, scorer })` with the template scorer (MFCC + DTW against the reference, cohort-normalised, Mandarin tone contours); `speech-match/browser` (decode, microphone).

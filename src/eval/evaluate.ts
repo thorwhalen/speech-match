@@ -61,6 +61,8 @@ export interface GroupReport {
   passRates: Array<{ tolerance: number; positive: number; otherWord: number; nearMiss: number }>;
   /** Near misses whose lowest-scoring unit is the wrong one (multi-unit words; a tie for lowest counts 1/k), and the chance rate. */
   localisation: { trials: number; hit: number; chance: number };
+  /** Correct attempts with known unit spans (`EvalClip.units`): mean distance, ms, of the scorer's internal unit boundaries (`UnitScore.span`) from the true ones. */
+  boundaries: { trials: number; meanErrorMs: number };
 }
 
 export interface EvalReport {
@@ -81,6 +83,8 @@ interface Trial {
   wrongUnit?: number;
   /** For positives: was the right word the top-scoring one. */
   top1?: boolean;
+  /** Known unit spans of the attempt, seconds. */
+  truth?: Array<[number, number]>;
 }
 
 export async function evaluate(clips: readonly EvalClip[], opts: EvaluateOptions = {}): Promise<EvalReport> {
@@ -119,7 +123,7 @@ export async function evaluate(clips: readonly EvalClip[], opts: EvaluateOptions
         if (other.result.score >= mine.result.score) top1 = false;
         trials.push({ lang: a.lang, condition: a.condition, kind: 'otherWord', passes: other.passes, score: other.result.score, result: other.result });
       }
-      trials.push({ lang: a.lang, condition: a.condition, kind: 'positive', passes: mine.passes, score: mine.result.score, result: mine.result, top1 });
+      trials.push({ lang: a.lang, condition: a.condition, kind: 'positive', passes: mine.passes, score: mine.result.score, result: mine.result, top1, truth: a.units });
     } else {
       const r = await run(own);
       trials.push({ lang: a.lang, condition: a.condition, kind: 'nearMiss', passes: r.passes, score: r.result.score, result: r.result, wrongUnit: a.wrongUnit });
@@ -158,6 +162,12 @@ function report(trials: Trial[], tolerances: number[]): GroupReport {
     const lowest = scores.flatMap((v, i) => (v === low ? [i] : []));
     return sum + (lowest.includes(t.wrongUnit!) ? 1 / lowest.length : 0);
   }, 0);
+  // Internal boundaries only (the end of each unit but the last): the outer ones are the speech span, not unit cutting.
+  const errors = pos.flatMap((t) => {
+    const us = t.result.units;
+    if (!t.truth || us.length !== t.truth.length || us.some((u) => !u.span)) return [];
+    return t.truth.slice(0, -1).map(([, end], k) => Math.abs(us[k]!.span![1] - end) * 1000);
+  });
   const chance = loc.length ? loc.reduce((s, t) => s + 1 / t.result.units.length, 0) / loc.length : NaN;
   return {
     attempts: pos.length + near.length,
@@ -168,5 +178,6 @@ function report(trials: Trial[], tolerances: number[]): GroupReport {
     top1: r3(pos.length ? pos.filter((t) => t.top1).length / pos.length : NaN),
     passRates,
     localisation: { trials: loc.length, hit: r3(loc.length ? hit / loc.length : NaN), chance: r3(chance) },
+    boundaries: { trials: errors.length, meanErrorMs: errors.length ? Math.round(errors.reduce((x, y) => x + y, 0) / errors.length) : NaN },
   };
 }

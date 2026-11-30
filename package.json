@@ -1,6 +1,6 @@
 {
   "name": "speech-match",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Score a spoken word or syllable against a target, in the browser, with tunable tolerance: score(audio, target, {tolerance}) -> {score, per-unit detail}. Zero-download default (MFCC + DTW against a reference clip, cohort-normalised, plus Mandarin tone contours); the scorer is a pluggable argument.",
   "author": "Thor Whalen",
   "license": "MIT",
@@ -11,7 +11,7 @@
   "homepage": "https://github.com/thorwhalen/speech-match#readme",
   "keywords": ["pronunciation", "speech", "dtw", "mfcc", "mandarin", "tones", "japanese", "kana", "language-learning", "browser"],
   "bin": { "speech-match": "./dist/cli/main.js" },
-  "files": ["dist", "docs", "README.md", "LICENSE"],
+  "files": ["dist", "docs", "README.md", "CHANGELOG.md", "LICENSE"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./browser": { "types": "./dist/browser/index.d.ts", "import": "./dist/browser/index.js" },

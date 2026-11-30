@@ -37,6 +37,8 @@ export interface UnitScore {
   /** What was expected and what was heard, when the scorer can say (e.g. tone numbers). */
   expected?: string;
   heard?: string;
+  /** Where the unit is in the ATTEMPT, seconds from its start, when the scorer can align it. */
+  span?: [number, number];
 }
 
 export interface MatchResult {

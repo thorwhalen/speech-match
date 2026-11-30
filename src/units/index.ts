@@ -11,6 +11,8 @@ export interface UnitSpec {
   kind: UnitScore['kind'];
   /** Expected tone for Mandarin syllables. */
   tone?: number;
+  /** For Japanese morae: plain, or the ones that are a beat of length (ッ, ン, ー). */
+  mora?: 'plain' | 'geminate' | 'moraic-n' | 'long';
 }
 
 /** The units of `target.text` in `target.lang`; one `word` unit when nothing can be split. */
@@ -24,7 +26,7 @@ export function unitsOf(target: Target): UnitSpec[] {
   }
   if (lang === 'ja') {
     const m = parseMorae(text);
-    if (m.length) return m.map((x) => ({ label: x.text, kind: 'mora' as const }));
+    if (m.length) return m.map((x) => ({ label: x.text, kind: 'mora' as const, mora: x.kind }));
   }
   return [{ label: text, kind: 'word' }];
 }

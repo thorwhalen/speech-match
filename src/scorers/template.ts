@@ -8,7 +8,8 @@
  * syllable: against the reference recording when there is one (it already contains the
  * context tone changes), else against textbook shapes.
  */
-import { dtw } from '../dsp/dtw';
+import { dtw, type DtwResult } from '../dsp/dtw';
+import { boundaryCost, segment } from '../dsp/segment';
 import { gridFor, frameCount } from '../dsp/frames';
 import { mfcc } from '../dsp/mfcc';
 import { normalise, resample } from '../dsp/resample';
@@ -38,6 +39,8 @@ export interface TemplateConfig {
   nearest: number;
   /** Weight of the tone score in the total for Mandarin targets. */
   toneWeight: number;
+  /** Weight of a syllable's tone score in its unit score (the rest is its acoustic score). Taking the minimum instead failed right words on real recordings, where contours are noisy. */
+  toneInUnit: number;
   /** Tone distance (semitones) giving a score of 1/e, at tolerance 0 and added per unit of tolerance. */
   toneScale: number;
   toneSpan: number;
@@ -46,8 +49,23 @@ export interface TemplateConfig {
   passSpan: number;
   /** Seconds of silence assumed to wrap the speech: a clip with no speech scores 0. */
   minSpeechFrames: number;
+  /** Reference segmentation into units: weight of spectral change vs energy (0: energy valleys only), and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
+  segChange: number;
+  segLengthPrior: number;
+  segLengthPriorMora: number;
+  /** A unit's cohort ratio (its cost to the target / the competitors' median cost over the same attempt frames) at or below which it scores 1, and at which it scores 0 at tolerance 0 (grows by `unitSpan` per unit of tolerance). */
+  unitLo: number;
+  unitHi: number;
+  unitSpan: number;
+  /** Length morae (ッ, ン, ー): their duration relative to the word's plain morae, attempt over reference (see `lengthMoraRatios`), at or above which the length is right, and below which it scores 0 at tolerance 0 (halved at tolerance 1). */
+  durOk: number;
+  durMin: number;
+  /** The word score is capped at the worst unit's score plus this slack (plus `unitSlackSpan` x tolerance): one clearly wrong unit fails the word. */
+  unitSlack: number;
+  unitSlackSpan: number;
 }
 
+/** Defaults tuned on the macOS TTS evaluation set (docs/evaluation.md): segmentation, unit and gate values chosen there. */
 export const TEMPLATE_DEFAULTS: TemplateConfig = {
   sampleRate: 16000,
   warps: [0.88, 1, 1.12],
@@ -60,11 +78,22 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   rankWeight: 0.5,
   nearest: 3,
   toneWeight: 0.35,
+  toneInUnit: 0.4,
   toneScale: 1.6,
   toneSpan: 3,
   passBase: 0.75,
   passSpan: 0.5,
   minSpeechFrames: 8,
+  segChange: 0,
+  segLengthPrior: 1.5,
+  segLengthPriorMora: 5,
+  unitLo: 0.6,
+  unitHi: 0.95,
+  unitSpan: 0.4,
+  durOk: 0.95,
+  durMin: 0.6,
+  unitSlack: 0.2,
+  unitSlackSpan: 0.2,
 };
 
 interface Prepared {
@@ -75,6 +104,10 @@ interface Prepared {
   /** MFCCs of the speech span, per warp. */
   feats: Map<number, Float64Array[]>;
   st: Array<number | null>;
+  /** Per-frame RMS over the whole clip. */
+  rms: Float64Array;
+  /** Seconds per frame (the hop). */
+  hopS: number;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -95,7 +128,7 @@ function prepare(audio: Audio, cfg: TemplateConfig, warps: number[]): Prepared {
   const feats = new Map<number, Float64Array[]>();
   for (const a of warps) feats.set(a, act.end >= act.start ? mfcc(x, cfg.sampleRate, grid, { alpha: a, from: act.start, to: act.end }) : []);
   const st = semitoneTrack(pitchTrack(x, cfg.sampleRate, grid.hop, frames));
-  const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st };
+  const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st, rms: act.rms, hopS: grid.hop / cfg.sampleRate };
   if (!cache.has(audio)) cache.set(audio, new Map());
   cache.get(audio)!.set(key, p);
   return p;
@@ -136,10 +169,10 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}): S
     const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1]), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
     const { a: best, ref } = toRefs.reduce((b, x) => (x.a.cost < b.a.cost ? x : b));
-    const compCosts = asArray(target.competitors)
-      .map((c) => alignOnce(audio, attempt, c)?.cost)
-      .filter((c): c is number => c !== undefined && Number.isFinite(c))
-      .sort((p, q) => p - q);
+    const compAligned = asArray(target.competitors)
+      .map((c) => alignOnce(audio, attempt, c))
+      .filter((c): c is NonNullable<typeof c> => !!c && Number.isFinite(c.cost));
+    const compCosts = compAligned.map((c) => c.cost).sort((p, q) => p - q);
     let acoustic: number;
     const detail: Record<string, unknown> = { cost: best.cost, competitors: compCosts.length };
     if (compCosts.length) {
@@ -156,12 +189,18 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}): S
       acoustic = ramp(best.cost, cfg.costLo, cfg.costHi + cfg.costSpan * tolerance);
     }
     const specs = unitsOf(target);
-    const units = unitScores(specs, best, ref, attempt, acoustic, cfg, tolerance, target);
+    const units = unitScores(specs, best, ref, attempt, acoustic, cfg, tolerance, target, compAligned);
     const toneScores = units.filter((u) => u.kind === 'syllable' && u.heard !== undefined).map((u) => u.detailTone!);
     const tone = toneScores.length ? toneScores.reduce((s, v) => s + v, 0) / toneScores.length : null;
-    const total = tone === null ? acoustic : (1 - cfg.toneWeight) * acoustic + cfg.toneWeight * tone;
+    let total = tone === null ? acoustic : (1 - cfg.toneWeight) * acoustic + cfg.toneWeight * tone;
     detail.acoustic = acoustic;
     if (tone !== null) detail.tone = tone;
+    if (units.length > 1) {
+      // One clearly wrong unit fails the word, however close the rest is.
+      const worst = Math.min(...units.map((u) => u.score));
+      detail.worstUnit = worst;
+      total = Math.min(total, worst + cfg.unitSlack + cfg.unitSlackSpan * tolerance);
+    }
     const score = clamp01(total);
     return { score, pass: score >= cfg.passBase - cfg.passSpan * tolerance, units: units.map(({ detailTone: _d, ...u }) => u), detail };
   };
@@ -169,47 +208,116 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}): S
 
 type UnitOut = UnitScore & { detailTone?: number };
 
-/** Per-unit scores: the reference's speech span is cut into equal parts, the DTW path says which attempt frames answer each. */
+/** Mean of `stepCost` per attempt frame along a DTW path (a frame matched several times averages them). */
+function frameCosts(r: DtwResult, attemptLen: number): Float64Array {
+  const sum = new Float64Array(attemptLen);
+  const count = new Float64Array(attemptLen);
+  r.path.forEach(([i], k) => {
+    sum[i] = sum[i]! + r.stepCost[k]!;
+    count[i] = count[i]! + 1;
+  });
+  return sum.map((v, i) => (count[i]! ? v / count[i]! : NaN));
+}
+
+const meanOver = (xs: ArrayLike<number>, from: number, to: number) => {
+  let s = 0;
+  let n = 0;
+  for (let i = from; i <= to; i++) if (Number.isFinite(xs[i]!)) (s += xs[i]!), n++;
+  return n ? s / n : NaN;
+};
+
+/**
+ * For each length mora (ー, ッ, ン), how long it lasts in the attempt compared with the reference,
+ * both measured against the word's PLAIN morae (not the whole word, which shrinks by exactly the
+ * missing beat when one is dropped: ノト for ノート). A long vowel is measured with the mora it
+ * lengthens (ノー together), ッ and ン alone. 1 = same proportion as the reference; undefined when
+ * the unit is not a length mora or the word has no plain mora to compare with.
+ */
+function lengthMoraRatios(specs: ReturnType<typeof unitsOf>, where: Array<{ a: number; b: number; i0: number; i1: number; is: number[] }>): Array<number | undefined> {
+  return specs.map((s, u) => {
+    if (!s.mora || s.mora === 'plain') return undefined;
+    const region = s.mora === 'long' && u > 0 ? [u - 1, u] : [u];
+    const plain = specs.flatMap((x, k) => (x.mora === 'plain' && !region.includes(k) && where[k]!.b > where[k]!.a && where[k]!.is.length ? [k] : []));
+    if (!plain.length) return undefined;
+    const attLen = (ks: number[]) => Math.max(...ks.map((k) => where[k]!.i1)) - Math.min(...ks.map((k) => where[k]!.i0)) + 1;
+    const refLen = (ks: number[]) => Math.max(...ks.map((k) => where[k]!.b)) - Math.min(...ks.map((k) => where[k]!.a));
+    const attPlain = plain.reduce((sum, k) => sum + attLen([k]), 0) / plain.length;
+    const refPlain = plain.reduce((sum, k) => sum + refLen([k]), 0) / plain.length;
+    return attLen(region) / attPlain / (refLen(region) / refPlain);
+  });
+}
+
+/**
+ * Per-unit scores. The REFERENCE's speech is cut into units at energy valleys with an equal-length
+ * prior (`segment`); the DTW path carries each unit over to the attempt frames that answer it (its `span`).
+ * A unit's score is its cohort ratio: its cost against the target over those frames, divided by the
+ * competitors' median cost over the same frames (GOP-like: how much better the target explains this
+ * stretch than other words do). Length morae (ッ, ン, ー) also need their duration; Mandarin
+ * syllables mix in the tone contour.
+ */
 function unitScores(
   specs: ReturnType<typeof unitsOf>,
-  best: NonNullable<ReturnType<typeof align>>,
+  best: DtwResult,
   ref: Prepared,
   attempt: Prepared,
   acoustic: number,
   cfg: TemplateConfig,
   tolerance: number,
   target: Target,
+  competitors: DtwResult[],
 ): UnitOut[] {
-  if (specs.length <= 1) return specs.map((s) => ({ label: s.label, kind: s.kind, score: acoustic }));
+  const attLen = attempt.to - attempt.from + 1;
+  const secs = (i0: number, i1: number): [number, number] => [(attempt.from + i0) * attempt.hopS, (attempt.from + i1 + 1) * attempt.hopS];
+  if (specs.length <= 1) return specs.map((s) => ({ label: s.label, kind: s.kind, score: acoustic, span: secs(0, attLen - 1) }));
   const n = specs.length;
-  const refLen = best.path[best.path.length - 1]![0] >= 0 ? ref.feats.get(1)!.length : 0;
-  const costs = best.stepCost;
-  const globalMed = median(costs);
+  const refFeats = ref.feats.get(1)!;
+  const lengthPrior = specs.some((x) => x.kind === 'mora') ? cfg.segLengthPriorMora : cfg.segLengthPrior;
+  const edges = segment(boundaryCost(ref.rms.subarray(ref.from, ref.to + 1), refFeats, { change: cfg.segChange }), n, { lengthPrior });
+  const T = frameCosts(best, attLen);
+  const C = competitors.map((c) => frameCosts(c, attLen));
+  const med = Float64Array.from({ length: attLen }, (_, i) => median(C.map((c) => c[i]!).filter(Number.isFinite)));
+  const wordT = meanOver(T, 0, attLen - 1);
   const isZh = (target.lang ?? '').toLowerCase().startsWith('zh');
   const expectedTones = isZh && target.text ? spokenTones(parsePinyin(target.text), target.hanzi) : [];
+  // Where each unit is: its reference frames [a, b) and the attempt frames [i0, i1] the path matches to them.
+  const where = specs.map((_, u) => {
+    const a = edges[u]!;
+    const b = edges[u + 1]!;
+    const is = best.path.filter(([, j]) => j >= a && j < b).map(([i]) => i);
+    return { a, b, is, i0: is.length ? Math.min(...is) : 0, i1: is.length ? Math.max(...is) : attLen - 1 };
+  });
+  const durations = lengthMoraRatios(specs, where);
   return specs.map((s, u) => {
-    const a = Math.floor((u * refLen) / n);
-    const b = Math.floor(((u + 1) * refLen) / n);
-    const steps = best.path.map((p, k) => [p, k] as const).filter(([[, j]]) => j >= a && j < b);
-    const unitCost = steps.length ? steps.reduce((s0, [, k]) => s0 + costs[k]!, 0) / steps.length : globalMed;
-    // A unit's acoustic score: the whole-word score, moved by how its own cost compares with the word's median.
-    const rel = globalMed > 0 ? unitCost / globalMed : 1;
-    const base = clamp01(acoustic * (1.15 - 0.15 * rel) - Math.max(0, rel - 1.4) * 0.3);
-    const out: UnitOut = { label: s.label, kind: s.kind, score: base };
-    if (isZh && s.tone && steps.length) {
-      const frameOf = (j: number) => ref.from + j;
-      const attFrames = steps.map(([[i]]) => attempt.from + i);
-      const att = contour(attempt.st, Math.min(...attFrames), Math.max(...attFrames) + 1);
-      const refC = contour(ref.st, frameOf(a), frameOf(b));
-      const exp = s.tone >= 1 && s.tone <= 4 ? TONE_SHAPES[expectedTones[u] ?? s.tone] : undefined;
-      if (att && s.tone <= 4) {
+    const { a, b, is, i0, i1 } = where[u]!;
+    if (b <= a) return { label: s.label, kind: s.kind, score: acoustic }; // a reference too short to give this unit a frame
+    const unitT = meanOver(T, i0, i1);
+    let local: number;
+    if (C.length) {
+      const ratio = unitT / meanOver(med, i0, i1);
+      local = Number.isFinite(ratio) ? ramp(ratio, cfg.unitLo, cfg.unitHi + cfg.unitSpan * tolerance) : acoustic;
+    } else {
+      // No competitors: the word's score, moved by how this unit's cost compares with the word's.
+      const rel = wordT > 0 ? unitT / wordT : 1;
+      local = clamp01(acoustic * (1.15 - 0.15 * rel) - Math.max(0, rel - 1.4) * 0.3);
+    }
+    const d = durations[u];
+    if (d !== undefined) {
+      const lo = cfg.durMin * (1 - 0.5 * tolerance);
+      local *= clamp01((d - lo) / Math.max(1e-6, cfg.durOk - lo));
+    }
+    const out: UnitOut = { label: s.label, kind: s.kind, score: local, span: secs(i0, i1) };
+    if (isZh && s.tone && s.tone <= 4 && is.length) {
+      const att = contour(attempt.st, attempt.from + i0, attempt.from + i1 + 1);
+      const refC = contour(ref.st, ref.from + a, ref.from + b);
+      const exp = TONE_SHAPES[expectedTones[u] ?? s.tone];
+      if (att) {
         const dist = refC ? contourDistance(att, refC) : exp ? contourDistance(att.map((v) => v - att.reduce((p, q) => p + q, 0) / att.length), exp) : null;
         if (dist !== null) {
           const ts = clamp01(Math.exp(-dist / (cfg.toneScale + cfg.toneSpan * tolerance)));
           out.detailTone = ts;
           out.expected = `tone ${expectedTones[u] ?? s.tone}`;
           out.heard = `tone ${classifyTone(att).tone}`;
-          out.score = clamp01(0.6 * base + 0.4 * ts);
+          out.score = clamp01((1 - cfg.toneInUnit) * local + cfg.toneInUnit * ts);
         }
       }
     }
