@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { evaluate } from '../src';
+import { evaluate } from '../src/eval';
 import { formatReport } from '../src/cli/report';
 import { loadSet } from '../src/node';
 

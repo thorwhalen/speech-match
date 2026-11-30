@@ -78,9 +78,9 @@ export function splice(parts: readonly Audio[], { fadeMs = 5, leadMs = 150 }: { 
 }
 
 /** The conditions an attempt is evaluated under, by name. */
-export const CONDITIONS: Record<string, (a: Audio, seed: number) => Audio> = {
+export const CONDITIONS: Readonly<Record<string, (a: Audio, seed: number) => Audio>> = Object.freeze({
   clean: (a) => a,
   'voice-down': (a) => shiftVoice(a, 0.9),
   'voice-up': (a) => shiftVoice(a, 1.1),
   noise: (a, seed) => addNoise(a, 15, seed),
-};
+});

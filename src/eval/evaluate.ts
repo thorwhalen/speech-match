@@ -5,7 +5,7 @@
  * `speech-match/node`'s job, so the same evaluation runs in a browser page.
  *
  * Trials, per language:
- * - references: the clips marked `role: 'reference'`, one per word (the "teacher");
+ * - references: the clips marked `role: 'reference'` (the "teacher"; several per word are all passed as `target.reference`);
  * - positive: an attempt clip that says its word correctly, scored against that word;
  * - other-word negative: the same attempt scored against every OTHER word;
  * - near-miss negative: an attempt marked `correct: false` (one unit replaced), scored against its word.
@@ -31,7 +31,7 @@ export interface EvalClip {
   /** The word's written form and characters, passed to the scorer as `target.text` / `hanzi`. */
   text?: string;
   hanzi?: string;
-  /** Known unit spans in this clip, seconds (spliced clips): ground truth for unit boundaries. */
+  /** Known unit spans in this clip, seconds (spliced clips): ground truth for unit boundaries (read by the boundary evaluation of issue #3). */
   units?: Array<[number, number]>;
   audio: Audio;
 }
@@ -51,15 +51,15 @@ export interface GroupReport {
   attempts: number;
   /** P(positive score > other-word negative score). */
   auc: number;
-  /** P(positive score > near-miss score), when the set has near misses. */
+  /** P(positive score > near-miss score), positives taken from the same conditions as the near misses (spliced vs spliced). */
   aucNearMiss: number;
   eer: number;
   eerThreshold: number;
-  /** Fraction of correct attempts whose own word scored highest among all words. */
+  /** Fraction of correct attempts whose own word scored strictly highest among all words (a tie counts as a miss). */
   top1: number;
   /** Per tolerance: pass rate of positives, other-word negatives and near misses. */
   passRates: Array<{ tolerance: number; positive: number; otherWord: number; nearMiss: number }>;
-  /** Near misses whose lowest-scoring unit is the wrong one (multi-unit words), and the chance rate. */
+  /** Near misses whose lowest-scoring unit is the wrong one (multi-unit words; a tie for lowest counts 1/k), and the chance rate. */
   localisation: { trials: number; hit: number; chance: number };
 }
 
@@ -87,38 +87,40 @@ export async function evaluate(clips: readonly EvalClip[], opts: EvaluateOptions
   const scorer = opts.scorer ?? createTemplateScorer();
   const tolerances = opts.tolerances ?? [0, 0.25, 0.5, 0.75, 1];
   const tolerance = opts.tolerance ?? DEFAULT_TOLERANCE;
-  const refs = new Map<string, EvalClip>(); // `${lang}/${word}` -> reference
-  for (const c of clips) if (c.role === 'reference') refs.set(`${c.lang}/${c.word}`, c);
-  const attempts = clips.filter((c) => c.role === 'attempt' && refs.has(`${c.lang}/${c.word}`));
+  for (const t of [...tolerances, tolerance]) if (!(t >= 0 && t <= 1)) throw new Error(`evaluate: tolerances must be in 0..1, got ${t}`);
+  const refs = new Map<string, EvalClip[]>(); // `${lang}/${word}` -> its reference clips
+  for (const c of clips) if (c.role === 'reference') refs.set(`${c.lang}/${c.word}`, [...(refs.get(`${c.lang}/${c.word}`) ?? []), c]);
+  const attempts = clips.filter((c) => c.role === 'attempt');
+  const orphans = attempts.filter((c) => !refs.has(`${c.lang}/${c.word}`));
+  if (orphans.length) throw new Error(`evaluate: ${orphans.length} attempt(s) have no reference clip for their word, e.g. ${orphans[0]!.id} (${orphans[0]!.lang}/${orphans[0]!.word})`);
   const trials: Trial[] = [];
   let done = 0;
   for (const a of attempts) {
-    const words = [...refs.values()].filter((r) => r.lang === a.lang);
-    const targetOf = (w: EvalClip) => ({
-      text: w.text,
-      lang: w.lang,
-      hanzi: w.hanzi,
-      reference: w.audio,
-      competitors: words.filter((o) => o.word !== w.word).map((o) => o.audio),
+    const words = [...refs.entries()].filter(([k]) => k.startsWith(`${a.lang}/`)).map(([, rs]) => rs);
+    const targetOf = (w: EvalClip[]) => ({
+      text: w[0]!.text,
+      lang: w[0]!.lang,
+      hanzi: w[0]!.hanzi,
+      reference: w.map((r) => r.audio),
+      competitors: words.filter((o) => o[0]!.word !== w[0]!.word).flatMap((o) => o.map((r) => r.audio)),
     });
-    const run = async (w: EvalClip) => {
+    const run = async (w: EvalClip[]) => {
       const at = new Map<number, MatchResult>();
       for (const t of new Set([...tolerances, tolerance])) at.set(t, await scorer(a.audio, targetOf(w), { tolerance: t }));
       return { passes: tolerances.map((t) => at.get(t)!.pass), result: at.get(tolerance)! };
     };
+    const own = refs.get(`${a.lang}/${a.word}`)!;
     if (a.correct) {
-      const own = refs.get(`${a.lang}/${a.word}`)!;
       const mine = await run(own);
       let top1 = true;
       for (const w of words) {
-        if (w.word === a.word) continue;
+        if (w[0]!.word === a.word) continue;
         const other = await run(w);
         if (other.result.score >= mine.result.score) top1 = false;
         trials.push({ lang: a.lang, condition: a.condition, kind: 'otherWord', passes: other.passes, score: other.result.score, result: other.result });
       }
       trials.push({ lang: a.lang, condition: a.condition, kind: 'positive', passes: mine.passes, score: mine.result.score, result: mine.result, top1 });
     } else {
-      const own = refs.get(`${a.lang}/${a.word}`)!;
       const r = await run(own);
       trials.push({ lang: a.lang, condition: a.condition, kind: 'nearMiss', passes: r.passes, score: r.result.score, result: r.result, wrongUnit: a.wrongUnit });
     }
@@ -141,6 +143,8 @@ function report(trials: Trial[], tolerances: number[]): GroupReport {
   const pos = trials.filter((t) => t.kind === 'positive');
   const neg = trials.filter((t) => t.kind === 'otherWord');
   const near = trials.filter((t) => t.kind === 'nearMiss');
+  // Near misses are compared with positives made the same way (spliced with spliced), not with natural speech.
+  const nearConditions = new Set(near.map((t) => t.condition));
   const e = eer(pos.map((t) => t.score), neg.map((t) => t.score));
   // The pass mark is the scorer's own (`MatchResult.pass`), read per tolerance.
   const passRates = tolerances.map((tol, i) => {
@@ -148,17 +152,17 @@ function report(trials: Trial[], tolerances: number[]): GroupReport {
     return { tolerance: tol, positive: at(pos), otherWord: at(neg), nearMiss: at(near) };
   });
   const loc = near.filter((t) => t.wrongUnit !== undefined && t.result.units.length > 1);
-  const hit = loc.filter((t) => {
-    const us = t.result.units;
-    let worst = 0;
-    for (let i = 1; i < us.length; i++) if (us[i]!.score < us[worst]!.score) worst = i;
-    return worst === t.wrongUnit;
-  }).length;
+  const hit = loc.reduce((sum, t) => {
+    const scores = t.result.units.map((u) => u.score);
+    const low = Math.min(...scores);
+    const lowest = scores.flatMap((v, i) => (v === low ? [i] : []));
+    return sum + (lowest.includes(t.wrongUnit!) ? 1 / lowest.length : 0);
+  }, 0);
   const chance = loc.length ? loc.reduce((s, t) => s + 1 / t.result.units.length, 0) / loc.length : NaN;
   return {
     attempts: pos.length + near.length,
     auc: r3(auc(pos.map((t) => t.score), neg.map((t) => t.score))),
-    aucNearMiss: r3(auc(pos.map((t) => t.score), near.map((t) => t.score))),
+    aucNearMiss: r3(auc(pos.filter((t) => nearConditions.has(t.condition)).map((t) => t.score), near.map((t) => t.score))),
     eer: r3(e.rate),
     eerThreshold: r3(e.threshold),
     top1: r3(pos.length ? pos.filter((t) => t.top1).length / pos.length : NaN),

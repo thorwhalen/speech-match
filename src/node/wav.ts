@@ -13,7 +13,11 @@ export function readWav(path: string): Audio {
     const id = b.toString('ascii', p, p + 4);
     const size = dv.getUint32(p + 4, true);
     if (id === 'fmt ') {
-      if (dv.getUint16(p + 8, true) !== 1 || dv.getUint16(p + 22, true) !== 16) throw new Error(`${path}: only 16-bit PCM WAV is read (convert with: ffmpeg -i in -ac 1 -c:a pcm_s16le out.wav)`);
+      const format = dv.getUint16(p + 8, true);
+      // WAVE_FORMAT_EXTENSIBLE carries the real format in the first two bytes of its sub-format GUID.
+      const pcm = format === 1 || (format === 0xfffe && size >= 40 && dv.getUint16(p + 32, true) === 1);
+      const bits = dv.getUint16(p + 22, true);
+      if (!pcm || bits !== 16) throw new Error(`${path}: ${pcm ? `${bits}-bit` : `format 0x${format.toString(16)}`} WAV; only 16-bit integer PCM is read (convert with: ffmpeg -i in -ac 1 -c:a pcm_s16le out.wav)`);
       ch = dv.getUint16(p + 10, true);
       rate = dv.getUint32(p + 12, true);
     } else if (id === 'data') {

@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { addNoise, auc, eer, evaluate, seededRandom, shiftVoice, splice, trimSilence, type EvalClip } from '../src';
+import { addNoise, auc, eer, evaluate, seededRandom, shiftVoice, splice, trimSilence, type EvalClip } from '../src/eval';
 import { loadSet, readWav, saveSet, writeWav } from '../src/node';
 import { synth } from './synth';
 
@@ -88,5 +88,23 @@ describe('evaluate', () => {
     const r = await evaluate(clips, { tolerances: [0.5] });
     expect(r.groups.all!.attempts).toBe(1);
     expect(r.groups.all!.localisation.trials).toBe(1);
+    expect(r.groups.all!.localisation.chance).toBe(0.5);
+    expect([0, 0.5, 1]).toContain(r.groups.all!.localisation.hit);
+  });
+});
+
+describe('evaluate: validation and groups', () => {
+  const ref = (lang: string, word: string, f1: number): EvalClip => ({ id: `r/${lang}/${word}`, lang, word, speaker: 'r', condition: 'clean', role: 'reference', correct: true, audio: synth({ from: [f1, 1200], to: [f1, 1200], f0: [120, 120] }) });
+  const att = (lang: string, word: string, f1: number, condition = 'clean'): EvalClip => ({ ...ref(lang, word, f1), id: `a/${lang}/${word}/${condition}`, role: 'attempt', speaker: 'a', condition, audio: synth({ from: [f1 * 1.05, 1250], to: [f1 * 1.05, 1250], f0: [190, 190] }) });
+  it('rejects tolerances out of range and attempts without a reference', async () => {
+    await expect(evaluate([ref('x', 'a', 700)], { tolerance: Number('abc') })).rejects.toThrow(/0\.\.1/);
+    await expect(evaluate([ref('x', 'a', 700), att('x', 'b', 300)])).rejects.toThrow(/no reference/);
+  });
+  it('groups by language and condition', async () => {
+    const clips = [ref('x', 'a', 700), ref('x', 'b', 300), ref('y', 'a', 700), ref('y', 'b', 300), att('x', 'a', 700), att('y', 'b', 300, 'noise')];
+    const r = await evaluate(clips, { tolerances: [0.5] });
+    expect(Object.keys(r.groups).sort()).toEqual(['all', 'x', 'x/clean', 'y', 'y/noise']);
+    expect(r.groups.x!.attempts).toBe(1);
+    expect(r.groups.all!.attempts).toBe(2);
   });
 });

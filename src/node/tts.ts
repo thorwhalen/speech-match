@@ -6,7 +6,7 @@
  * the machine's to regenerate, never committed: `provenance` records what is needed to rebuild it.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { platform, release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONDITIONS, splice, trimSilence } from '../eval/degrade';
@@ -112,6 +112,28 @@ function unitsFor(lang: string, w: TtsWord): Array<{ say: string; key: string }>
 
 const slug = (voice: string) => voice.split(' ')[0]!.toLowerCase();
 
+/**
+ * The unit that replaces unit `k` of a word in a near miss: walk the language's unit pool from a
+ * position that depends on the word and the unit (so substitutes vary), and take the first unit that
+ * is not already in the word. Throws when the pool has none, rather than labelling an unchanged word wrong.
+ */
+export function pickSubstitute<U extends { key: string }>(pool: readonly U[], word: readonly U[], k: number, wordIndex: number): U {
+  if (!pool.length) throw new Error('pickSubstitute: empty pool');
+  const start = (wordIndex * 7 + k * 3) % pool.length;
+  for (let j = 0; j < pool.length; j++) {
+    const cand = pool[(start + j) % pool.length]!;
+    if (!word.some((u) => u.key === cand.key)) return cand;
+  }
+  throw new Error(`pickSubstitute: every unit in the pool is already in the word (${word.map((u) => u.key).join(' ')})`);
+}
+
+/** A stable 32-bit seed from a clip id (FNV-1a), so a clip's noise does not depend on what else is built. */
+export function seedOf(id: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
 export function makeTtsSet(outDir: string, opts: MakeTtsSetOptions = {}): { clips: number } {
   const langs = opts.languages ?? DEFAULT_TTS_LANGUAGES;
   const conditions = opts.conditions ?? Object.keys(CONDITIONS);
@@ -130,7 +152,7 @@ export function makeTtsSet(outDir: string, opts: MakeTtsSetOptions = {}): { clip
     return cache.get(key)!;
   };
   const clips: Array<EvalClip & { file: string }> = [];
-  let seed = 1;
+  try {
   for (const [lang, L] of Object.entries(langs)) {
     for (const w of L.words) {
       clips.push({ id: `${lang}/ref/${w.word}`, file: `${lang}/${slug(L.reference)}/${w.word}.wav`, lang, word: w.word, speaker: slug(L.reference), condition: 'clean', role: 'reference', correct: true, text: w.text, hanzi: w.hanzi, audio: say(L.reference, w.hanzi ?? w.text) });
@@ -145,24 +167,25 @@ export function makeTtsSet(outDir: string, opts: MakeTtsSetOptions = {}): { clip
         const base = { lang, word: w.word, speaker: sp, role: 'attempt' as const, text: w.text, hanzi: w.hanzi };
         const natural = say(voice, w.hanzi ?? w.text);
         for (const c of conditions) {
-          clips.push({ ...base, id: `${lang}/${sp}/${w.word}/${c}`, file: `${lang}/${sp}/${w.word}-${c}.wav`, condition: c, correct: true, audio: CONDITIONS[c]!(natural, seed++) });
+          const id = `${lang}/${sp}/${w.word}/${c}`;
+          clips.push({ ...base, id, file: `${lang}/${sp}/${w.word}-${c}.wav`, condition: c, correct: true, audio: CONDITIONS[c]!(natural, seedOf(id)) });
         }
         if (!w.splice) return;
         const units = unitsFor(lang, w);
         const partOf = (u: { say: string }) => trimSilence(say(voice, u.say));
         const right = splice(units.map(partOf));
         clips.push({ ...base, id: `${lang}/${sp}/${w.word}/spliced`, file: `${lang}/${sp}/${w.word}-spliced.wav`, condition: 'spliced', correct: true, units: right.spans, audio: right.audio });
-        units.forEach((u, k) => {
-          // A deterministic substitute: walk the pool from a word- and unit-dependent start to the first different unit.
-          const start = (wi * 7 + k * 3) % uniquePool.length;
-          let sub = uniquePool[start]!;
-          for (let j = 0; j < uniquePool.length && (sub.key === u.key || units.some((x) => x.key === sub.key)); j++) sub = uniquePool[(start + j) % uniquePool.length]!;
+        units.forEach((_u, k) => {
+          const sub = pickSubstitute(uniquePool, units, k, wi);
           const parts = units.map((x, i) => partOf(i === k ? sub : x));
           const wrong = splice(parts);
           clips.push({ ...base, id: `${lang}/${sp}/${w.word}/wrong${k}`, file: `${lang}/${sp}/${w.word}-wrong${k}.wav`, condition: 'spliced', correct: false, wrongUnit: k, units: wrong.spans, audio: wrong.audio });
         });
       });
     }
+  }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
   const osVersion = (() => {
     try {
