@@ -32,6 +32,8 @@ export interface TemplateConfig {
   costLo: number;
   costHi: number;
   costSpan: number;
+  /** Weight of the rank score (how many competitors are closer than the target) against the ratio score; the rank is robust when reference and attempt differ in kind (sung vs spoken). */
+  rankWeight: number;
   /** How many of the nearest competitors form the comparison cost. */
   nearest: number;
   /** Weight of the tone score in the total for Mandarin targets. */
@@ -55,6 +57,7 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   costLo: 0.75,
   costHi: 1.15,
   costSpan: 0.6,
+  rankWeight: 0.5,
   nearest: 3,
   toneWeight: 0.35,
   toneScale: 1.6,
@@ -136,9 +139,13 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}): S
     if (compCosts.length) {
       const near = compCosts.slice(0, cfg.nearest);
       const ratio = best.cost / (near.reduce((s, v) => s + v, 0) / near.length);
-      acoustic = ramp(ratio, cfg.ratioLo, cfg.ratioHi + cfg.ratioSpan * tolerance);
+      const rank = compCosts.filter((c) => c < best.cost).length;
+      // Rank 0 (closer than every other word) is full marks; tolerance widens how many may be closer.
+      const rankScore = clamp01(1 - rank / (1 + tolerance * compCosts.length * 0.5));
+      const ratioScore = ramp(ratio, cfg.ratioLo, cfg.ratioHi + cfg.ratioSpan * tolerance);
+      acoustic = clamp01(cfg.rankWeight * rankScore + (1 - cfg.rankWeight) * ratioScore);
       detail.ratio = ratio;
-      detail.rank = compCosts.filter((c) => c < best.cost).length;
+      detail.rank = rank;
     } else {
       acoustic = ramp(best.cost, cfg.costLo, cfg.costHi + cfg.costSpan * tolerance);
     }

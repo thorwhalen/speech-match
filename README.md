@@ -25,7 +25,7 @@ r.units;  // [{ label: 'nǐ', kind: 'syllable', score, expected: 'tone 3', heard
 
 No model: MFCCs (mean/variance-normalised, deltas) of the attempt are aligned to the reference by DTW, trying a few vocal-tract warps so a different voice still matches. The distance is compared with the distances to the `competitors`, so the score says "closer to the target than to other words", which does not depend on the microphone or the speaker. For Mandarin, F0 contours (YIN, in semitones from the speaker's own median) are compared syllable by syllable with the reference recording (which already carries tone sandhi), or with textbook tone shapes when there is none. Japanese targets are split into morae (ッ, ン and ー count as their own).
 
-Checked on macOS text-to-speech voices (not committed): another voice saying the right word outscored a wrong word 23/24 times for 8 Mandarin words and 30/30 for 10 single katakana. Read these as a smoke test, not accuracy: real learners are harder.
+Checked on macOS text-to-speech voices (not committed): another voice saying the right word outscored a wrong word 23/24 times for 8 Mandarin words and 30/30 for 10 single katakana; a spoken kana against the same kana SUNG in a song ranked right 20/24 but passes only 14/24 (and 6/24 of the wrong ones pass): sung references are a weak match for speech. Read these as smoke tests, not accuracy: real learners are harder.
 
 ## The seam
 
