@@ -118,20 +118,26 @@ const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Arra
 
 export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}): Scorer {
   const cfg = { ...TEMPLATE_DEFAULTS, ...overrides };
+  // The alignment of an attempt with a clip does not depend on the target or the tolerance, so it is
+  // computed once per pair (an evaluation scores one attempt against every word, at several tolerances).
+  const aligned = new WeakMap<Audio, WeakMap<Audio, ReturnType<typeof align>>>();
+  const alignOnce = (attemptAudio: Audio, attempt: Prepared, clipAudio: Audio) => {
+    let row = aligned.get(attemptAudio);
+    if (!row) aligned.set(attemptAudio, (row = new WeakMap()));
+    if (!row.has(clipAudio)) row.set(clipAudio, align(attempt, prepare(clipAudio, cfg, [1]), cfg.warps));
+    return row.get(clipAudio)!;
+  };
   return (audio, target, { tolerance }) => {
     const refs = asArray(target.reference);
     if (!refs.length) throw new Error('template scorer: the target needs a reference recording (target.reference)');
     const attempt = prepare(audio, cfg, cfg.warps);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
-    const refPs = refs.map((r) => prepare(r, cfg, [1]));
-    const aligned = refPs.map((r) => align(attempt, r, cfg.warps)).filter((a): a is NonNullable<typeof a> => !!a);
-    if (!aligned.length) return empty('reference has no speech');
-    const bestIdx = aligned.reduce((b, a, i, all) => (a.cost < all[b]!.cost ? i : b), 0);
-    const best = aligned[bestIdx]!;
-    const ref = refPs[bestIdx]!;
+    const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1]), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
+    if (!toRefs.length) return empty('reference has no speech');
+    const { a: best, ref } = toRefs.reduce((b, x) => (x.a.cost < b.a.cost ? x : b));
     const compCosts = asArray(target.competitors)
-      .map((c) => align(attempt, prepare(c, cfg, [1]), cfg.warps)?.cost)
+      .map((c) => alignOnce(audio, attempt, c)?.cost)
       .filter((c): c is number => c !== undefined && Number.isFinite(c))
       .sort((p, q) => p - q);
     let acoustic: number;

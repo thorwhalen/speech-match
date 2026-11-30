@@ -1,44 +1,65 @@
 #!/usr/bin/env node
-/** CLI: `speech-match <attempt.wav> <reference.wav> [--text hao3 --lang zh --tolerance 0.5 --against other.wav ...]` (16-bit PCM wav only). */
-import { readFileSync } from 'node:fs';
+/**
+ * CLI.
+ *   speech-match score <attempt.wav> <reference.wav> [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...]
+ *   speech-match evaluate <set-dir> [--tolerance 0..1] [--json report.json]
+ *   speech-match make-tts-set <out-dir> [--conditions clean,noise,...]     (macOS: builds a set from the system voices)
+ * `score` is also what a bare `speech-match a.wav b.wav` runs. WAV files are 16-bit PCM.
+ */
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { evaluate } from '../eval';
+import { formatReport } from './report';
+import { loadSet, makeTtsSet, readWav } from '../node';
 import { score } from '../score';
-import type { Audio } from '../types';
 
-function readWav(path: string): Audio {
-  const b = readFileSync(path);
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (b.toString('ascii', 0, 4) !== 'RIFF') throw new Error(`${path}: not a wav`);
-  let p = 12;
-  let rate = 16000;
-  let ch = 1;
-  while (p + 8 <= b.length) {
-    const id = b.toString('ascii', p, p + 4);
-    const size = dv.getUint32(p + 4, true);
-    if (id === 'fmt ') {
-      if (dv.getUint16(p + 8, true) !== 1 || dv.getUint16(p + 22, true) !== 16) throw new Error(`${path}: only 16-bit PCM wav`);
-      ch = dv.getUint16(p + 10, true);
-      rate = dv.getUint32(p + 12, true);
-    } else if (id === 'data') {
-      const n = Math.floor(Math.min(size, b.length - p - 8) / 2 / ch);
-      const s = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        let v = 0;
-        for (let c = 0; c < ch; c++) v += dv.getInt16(p + 8 + 2 * (i * ch + c), true) / 32768;
-        s[i] = v / ch;
-      }
-      return { samples: s, sampleRate: rate };
-    }
-    p += 8 + size + (size % 2);
-  }
-  throw new Error(`${path}: no data chunk`);
-}
+const USAGE = `usage:
+  speech-match score <attempt.wav> <reference.wav> [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...]
+  speech-match evaluate <set-dir> [--tolerance 0..1] [--json report.json]
+  speech-match make-tts-set <out-dir> [--conditions clean,voice-down,voice-up,noise]`;
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { text: { type: 'string' }, lang: { type: 'string' }, tolerance: { type: 'string' }, against: { type: 'string', multiple: true } } });
-const [attempt, reference] = positionals;
-if (!attempt || !reference) {
-  console.error('usage: speech-match <attempt.wav> <reference.wav> [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...]');
+const fail = (msg: string): never => {
+  console.error(msg);
   process.exit(2);
+};
+
+async function cmdScore(args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { text: { type: 'string' }, lang: { type: 'string' }, tolerance: { type: 'string' }, against: { type: 'string', multiple: true } } });
+  const [attempt, reference] = positionals;
+  if (!attempt || !reference) fail(USAGE);
+  const result = await score(readWav(attempt!), { text: values.text, lang: values.lang, reference: readWav(reference!), competitors: (values.against ?? []).map(readWav) }, values.tolerance ? { tolerance: Number(values.tolerance) } : {});
+  console.log(JSON.stringify(result, null, 2));
 }
-const result = await score(readWav(attempt), { text: values.text, lang: values.lang, reference: readWav(reference), competitors: (values.against ?? []).map(readWav) }, values.tolerance ? { tolerance: Number(values.tolerance) } : {});
-console.log(JSON.stringify(result, null, 2));
+
+async function cmdEvaluate(args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { tolerance: { type: 'string' }, json: { type: 'string' } } });
+  const [dir] = positionals;
+  if (!dir) fail(USAGE);
+  const { meta, clips } = loadSet(dir!);
+  console.error(`${meta.name}: ${clips.length} clips`);
+  const report = await evaluate(clips, {
+    tolerance: values.tolerance ? Number(values.tolerance) : undefined,
+    onProgress: (d, n) => d % 50 === 0 && console.error(`  ${d}/${n}`),
+  });
+  if (values.json) writeFileSync(values.json, JSON.stringify({ set: meta, report }, null, 1));
+  console.log(formatReport(report));
+}
+
+function cmdMakeTtsSet(args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { conditions: { type: 'string' } } });
+  const [out] = positionals;
+  if (!out) fail(USAGE);
+  const { clips } = makeTtsSet(out!, { conditions: values.conditions?.split(','), onProgress: (l) => console.error(`  ${l}`) });
+  console.log(`${clips} clips written to ${out}`);
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+try {
+  if (cmd === 'evaluate') await cmdEvaluate(rest);
+  else if (cmd === 'make-tts-set') cmdMakeTtsSet(rest);
+  else if (cmd === 'score') await cmdScore(rest);
+  else if (cmd?.endsWith('.wav')) await cmdScore([cmd, ...rest]);
+  else fail(USAGE);
+} catch (e) {
+  fail(`speech-match: ${e instanceof Error ? e.message : String(e)}`);
+}
