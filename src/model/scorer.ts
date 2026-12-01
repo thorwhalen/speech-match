@@ -11,6 +11,7 @@
  */
 import { resample, normalise } from '../dsp/resample';
 import { gridFor, frameCount } from '../dsp/frames';
+import { activity } from '../dsp/vad';
 import { pitchTrack } from '../dsp/yin';
 import { contour, semitoneTrack } from '../dsp/tone';
 import { scoreTone, type ToneMethod } from '../dsp/tone-score';
@@ -152,9 +153,12 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     // Attempt contours and durations per syllable, from the alignment's spans.
     const secs = spanFrames.map((f) => (f ? ([Math.max(0, Math.min(clip.duration, model.frameOffset + f[0] * model.frameSeconds - clip.pad)), Math.max(0, Math.min(clip.duration, model.frameOffset + f[1] * model.frameSeconds - clip.pad))] as [number, number]) : null));
     const attContours = secs.map((sp) => (isZh && sp ? contour(clip.st, Math.floor(sp[0] / clip.hopS), Math.ceil(sp[1] / clip.hopS)) : null));
-    const durs = secs.map((sp) => (sp ? sp[1] - sp[0] : 0));
-    const meanDur = durs.reduce((a, v) => a + v, 0) / Math.max(1, durs.length);
-    const relDur = durs.map((d) => (meanDur > 0 ? d / meanDur : 1));
+    // The last syllable's span stops at its last phone spike; for duration it runs to the end of the speech.
+    const lastSpanned = secs.map((sp, i) => (sp ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+    const durs = secs.map((sp, i) => (sp ? (i === lastSpanned ? Math.max(sp[1], clip.speechEnd) : sp[1]) - sp[0] : null));
+    const spanned = durs.filter((d): d is number => d !== null);
+    const meanDur = spanned.reduce((a, v) => a + v, 0) / Math.max(1, spanned.length);
+    const relDur = durs.map((d) => (d !== null && meanDur > 0 ? d / meanDur : undefined));
 
     const unitScale = cfg.unitScale + cfg.unitSpan * tolerance;
     const gops = unitGops(clip.logp, slots, unitOf, specs.length, model, al.score);
@@ -185,7 +189,7 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
           out.expected = `tone ${expectedTone}`;
           out.heard = `tone ${t.heard}`;
           out.score = clamp01((1 - cfg.toneInUnit) * acoustic + cfg.toneInUnit * t.score);
-          if (t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
+          if (t.heard !== (expectedTones[u] ?? s.tone) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
         }
       }
       return out;
@@ -229,6 +233,8 @@ export interface Prepared {
   /** Semitone track (relative to the speaker's median) on a 10 ms grid over the unpadded clip. */
   st: Array<number | null>;
   hopS: number;
+  /** End of the speech (energy), seconds: where the last syllable ends (CTC stops it at its last phone spike). */
+  speechEnd: number;
 }
 
 async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
@@ -239,7 +245,8 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
   const logp = await model.logProbs(padded);
   const grid = gridFor(SR);
   const st = semitoneTrack(pitchTrack(x, SR, grid.hop, frameCount(x.length, grid)));
-  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR };
+  const act = activity(x, grid);
+  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, ((act.end + 1) * grid.hop + grid.win) / SR) : x.length / SR };
 }
 
 /**

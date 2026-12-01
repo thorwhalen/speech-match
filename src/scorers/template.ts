@@ -348,7 +348,7 @@ function unitScores(
         out.heard = `tone ${t.heard}`;
         out.score = clamp01((1 - cfg.toneInUnit) * local + cfg.toneInUnit * t.score);
         // A confident tone mismatch can bound the syllable (and, through the worst-unit cap, the word).
-        if (t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
+        if (t.heard !== (expectedTones[u] ?? s.tone) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
       }
     }
     return out;

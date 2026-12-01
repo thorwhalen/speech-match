@@ -176,6 +176,20 @@ describe('createModelScorer (fake model)', () => {
     expect(wrong.pass).toBe(false);
   });
 
+  it('the tone gate caps a confidently wrong tone, and only a wrong one', async () => {
+    // The test clips are a steady sine: a level contour, heard as tone 1.
+    const model = fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-zipa@gate');
+    const gated = createModelScorer({ models: { zh: model }, toneGate: 0, toneGateSlack: 0 });
+    const open = createModelScorer({ models: { zh: model } });
+    const wrong = { text: 'mà ma4', lang: 'zh' };
+    const right = { text: 'mā ma1', lang: 'zh' };
+    const a = clip('▁ m a m a');
+    const [gw, ow, gr, or] = [await score(a, wrong, { scorer: gated }), await score(a, wrong, { scorer: open }), await score(a, right, { scorer: gated }), await score(a, right, { scorer: open })];
+    expect(gw.units[0]!.heard).toBe('tone 1');
+    expect(gw.units[0]!.score).toBeLessThan(ow.units[0]!.score);
+    expect(gr.units.map((u) => u.score)).toEqual(or.units.map((u) => u.score));
+  });
+
   it('a reference too short for the phones gives no relief, not NaN', async () => {
     const zh = createModelScorer({ models: { zh: fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-zipa@1') }, referenceRelief: 1 });
     const r = await score(clip('▁ t s a ɪ'), { text: 'nǐ hǎo', lang: 'zh', reference: clip('') }, { scorer: zh });

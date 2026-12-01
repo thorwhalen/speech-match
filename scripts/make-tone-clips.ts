@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { seededRandom } from '../src/eval/degrade';
+import { seedOf } from '../src/node/tts';
 
 const VOICES = ['Tingting', 'Meijia'];
 const RATES: Record<string, string[]> = { normal: [], slow: ['-r', '120'], fast: ['-r', '230'] };
@@ -18,7 +19,7 @@ const RATES: Record<string, string[]> = { normal: [], slow: ['-r', '120'], fast:
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { pairs: { type: 'string', default: '160' } } });
 const out = positionals[0];
 if (!out) throw new Error('usage: make-tone-clips.ts <out-dir> [--pairs N]');
-const chars: Record<string, Record<string, string>> = JSON.parse(readFileSync(new URL('./tone-chars.json', import.meta.url), 'utf8'));
+const { chars } = JSON.parse(readFileSync(new URL('./tone-chars.json', import.meta.url), 'utf8')) as { chars: Record<string, Record<string, string>> };
 const items: Array<{ base: string; tone: number; ch: string }> = Object.entries(chars).flatMap(([base, t]) => Object.entries(t).map(([tone, ch]) => ({ base, tone: Number(tone), ch })));
 const rnd = seededRandom(20261201);
 const words: Array<{ id: string; text: string; bases: string[]; tones: number[] }> = items.map((it, i) => ({ id: `s${i}`, text: it.ch, bases: [it.base], tones: [it.tone] }));
@@ -36,7 +37,8 @@ for (const voice of VOICES) {
     const dir = join(out, `${voice.toLowerCase()}-${rate}`);
     mkdirSync(dir, { recursive: true });
     for (const w of words) {
-      const file = join(dir, `${w.id}.wav`);
+      // Named by what is said (not by index), so a regenerated character list never reuses old audio under new labels.
+      const file = join(dir, `${w.id}-${seedOf(w.text).toString(16)}.wav`);
       if (!existsSync(file)) execFileSync('say', ['-v', voice, ...args, '--file-format=WAVE', '--data-format=LEI16@16000', '-o', file, w.text]);
       clips.push({ file: file.slice(out.length + 1), voice, rate, word: w.id, bases: w.bases, tones: w.tones });
       if (++n % 200 === 0) console.error(`  ${n} clips`);

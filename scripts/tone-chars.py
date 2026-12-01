@@ -3,9 +3,10 @@ per tone (1-4), each with a single reading, so a TTS voice saying it gives a lab
 
 Common = GB2312 level 1 (its first 3755 characters, lead bytes 0xB0-0xD7); readings from pypinyin (MIT).
 Syllables in --exclude-text (the evaluation words, as pinyin) are left out, so training never sees them.
-Writes JSON {base: {"1": char, "2": char, "3": char, "4": char}} to stdout. Nothing is listed by hand.
+Writes JSON {"meta": {...how it was made...}, "chars": {base: {"1": char, ..., "4": char}}} to stdout.
+Nothing is listed by hand.
 
-usage: python scripts/tone-chars.py --exclude-text "<pinyin of the evaluation words>" [--bases 40] > scripts/tone-chars.json
+usage (from the repo root): python scripts/tone-chars.py --exclude-text "$(npx tsx -e \"import('./src/node/tts.ts').then(m => console.log(m.DEFAULT_TTS_LANGUAGES.zh.words.map(w => w.text).join(' ')))\")" > scripts/tone-chars.json
 """
 import argparse
 import json
@@ -52,8 +53,10 @@ def main():
     full = sorted(b for b, t in by_base.items() if len(t) == 4)
     step = max(1, len(full) // a.bases)
     picked = full[::step][: a.bases]
-    json.dump({b: by_base[b] for b in picked}, __import__('sys').stdout, ensure_ascii=False, indent=0, sort_keys=True)
     import sys
+    import pypinyin
+    meta = {'pypinyin': pypinyin.__version__, 'common': 'GB2312 level 1', 'excluded_syllables': len(excluded), 'exclude_text': a.exclude_text, 'bases_requested': a.bases}
+    json.dump({'meta': meta, 'chars': {b: by_base[b] for b in picked}}, sys.stdout, ensure_ascii=False, indent=0, sort_keys=True)
     print(f'{len(full)} syllables have all four tones; picked {len(picked)}', file=sys.stderr)
 
 

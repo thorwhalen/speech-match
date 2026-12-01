@@ -48,6 +48,12 @@ const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
 export function scoreTone(input: ToneScoreInput, opts: ToneScoreOptions): ToneScore | null {
   const { attempt, reference, expected } = input;
   if (expected === 5 && !reference) return neutralWithoutReference(input, opts);
+  const t = compare(input, opts);
+  // A neutral syllable that matches the reference was heard as neutral (the classifiers only know 1-4).
+  return t && expected === 5 && t.score >= 0.5 ? { ...t, heard: 5 } : t;
+}
+
+function compare({ attempt, reference, expected }: ToneScoreInput, opts: ToneScoreOptions): ToneScore | null {
   const method = opts.method === 'auto' ? (reference ? 'contour' : 'learned') : opts.method;
   if (method === 'learned') {
     const pa = toneProbs(attempt, opts.model);
@@ -69,14 +75,18 @@ export function scoreTone(input: ToneScoreInput, opts: ToneScoreOptions): ToneSc
   return { score: clamp01(Math.exp(-dist / (opts.scale + opts.span * opts.tolerance))), heard: c.tone, confidence: clamp01(1 - c.distance / 3) };
 }
 
-/** Neutral tone with no reference: short, and a pitch step from the previous syllable's end in the direction its tone predicts. */
+/**
+ * Neutral tone with no reference: short, and pitched where the previous tone puts it (Chao: after
+ * tones 1 and 2 it is lower than where they end, after a third tone higher, after a fourth about
+ * level with its low end, so "not higher"). The step scores 1 when it goes at least half a semitone
+ * the right way (for "not higher": when it rises less than half a semitone), and falls linearly to
+ * 0 at (1 + 2 x tolerance) semitones the wrong way.
+ */
 function neutralWithoutReference({ attempt, previous, relativeDuration }: ToneScoreInput, { tolerance }: ToneScoreOptions): ToneScore | null {
   if (!previous?.contour || relativeDuration === undefined) return null;
   const step = mean(attempt) - previous.contour[previous.contour.length - 1]!;
-  const wantUp = previous.tone === 3;
-  // Half a semitone the right way is full marks for the step; as much the wrong way, none (widened by tolerance).
-  const slack = 1 + 2 * tolerance;
-  const stepScore = clamp01(0.5 + ((wantUp ? step : -step) + 0.5) / (2 * slack));
+  const wrongWay = previous.tone === 3 ? 0.5 - step : previous.tone === 4 ? step - 0.5 : step + 0.5; // > 0: short of / past the target
+  const stepScore = clamp01(1 - wrongWay / (1 + 2 * tolerance));
   const short = clamp01((1.2 + 0.4 * tolerance - relativeDuration) / 0.5);
   return { score: clamp01(0.5 * stepScore + 0.5 * short), heard: stepScore >= 0.5 && short >= 0.5 ? 5 : classifyTone(attempt).tone, confidence: 0.5 };
 }

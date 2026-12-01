@@ -1,4 +1,5 @@
 {
+"chars": {
 "ai": {
 "1": "哎",
 "2": "皑",
@@ -238,5 +239,13 @@
 "2": "竹",
 "3": "煮",
 "4": "蛀"
+}
+},
+"meta": {
+"bases_requested": 40,
+"common": "GB2312 level 1",
+"exclude_text": "nǐ hǎo zài jiàn lǎo shī píng guǒ zhōng guó hē shuǐ chī fàn mǐ fàn diàn huà gōng zuò tiān qì shǒu jī xué sheng péng you",
+"excluded_syllables": 26,
+"pypinyin": "0.55.0"
 }
 }

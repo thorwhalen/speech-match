@@ -1,7 +1,8 @@
 /** The learned tone classifier's trainer and features, and the shared syllable tone score. */
 import { describe, expect, it } from 'vitest';
 import { TONE_SHAPES } from '../src/dsp/tone';
-import { fitToneModel, toneFeatures, toneProbs } from '../src/dsp/tone-learned';
+import { fitToneModel, sameToneProb, toneFeatures, toneProbs } from '../src/dsp/tone-learned';
+import { TONE_MODEL } from '../src/dsp/tone-model';
 import { scoreTone } from '../src/dsp/tone-score';
 
 let s = 7;
@@ -63,6 +64,33 @@ describe('scoreTone', () => {
     expect(other.heard).toBe(4);
     const textbook = scoreTone({ attempt: TONE_SHAPES[3]!, expected: 3 }, { ...opts, method: 'learned', model: m })!;
     expect(textbook.score).toBeGreaterThan(0.8);
+  });
+
+  it('the shipped model: consistent dimensions, a symmetric pair comparison that prefers the same tone', () => {
+    expect(TONE_MODEL.weights).toHaveLength(4);
+    expect(TONE_MODEL.weights.every((w) => w.length === TONE_MODEL.mean.length + 1)).toBe(true);
+    expect(TONE_MODEL.pair!.weights.length).toBe(TONE_MODEL.pair!.mean.length + 1);
+    const [a, b] = [TONE_SHAPES[4]!, TONE_SHAPES[2]!];
+    expect(sameToneProb(a, b)).toBeCloseTo(sameToneProb(b, a)!, 12);
+    expect(sameToneProb(a, a)!).toBeGreaterThan(sameToneProb(a, b)!);
+    const learned = scoreTone({ attempt: a, reference: a, expected: 4 }, { ...opts, method: 'learned' })!;
+    expect(learned.score).toBeCloseTo(Math.pow(sameToneProb(a, a)!, 1 / 2), 9); // the pair comparison, flattened by tolerance 0.5
+    const p = toneProbs(TONE_SHAPES[4]!);
+    expect(p.indexOf(Math.max(...p)) + 1).toBe(4);
+  });
+
+  it('a neutral syllable matching the reference is reported as heard neutral', () => {
+    const t = scoreTone({ attempt: [-1, -1.2, -1.4, -1.5, -1.6, -1.7], reference: [-1, -1.2, -1.4, -1.5, -1.6, -1.7], expected: 5 }, { ...opts, method: 'contour' })!;
+    expect(t.heard).toBe(5);
+  });
+
+  it('neutral tone without a reference: the step direction depends on the previous tone', () => {
+    const level = [-4, -4, -4, -4, -4, -4];
+    const prev = (tone: number) => ({ contour: [0, 0, 0, 0, 0, -3.5], tone }); // ends at -3.5: the neutral steps down 0.5
+    const down = (tone: number) => scoreTone({ attempt: level, expected: 5, previous: prev(tone), relativeDuration: 0.6 }, { ...opts, tolerance: 0, method: 'contour' })!.score;
+    expect(down(1)).toBeCloseTo(1, 9); // lower after tone 1: right
+    expect(down(4)).toBeCloseTo(1, 9); // not higher after tone 4: right
+    expect(down(3)).toBeLessThan(0.75); // after a third tone it should go up
   });
 
   it('neutral tone without a reference: short and stepping the right way', () => {
