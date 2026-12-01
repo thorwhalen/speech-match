@@ -70,6 +70,7 @@ export interface AccentOptions {
   /** As in the model scorer: less speech than this (10 ms frames), or a lower mean confidence in the target's phones, scores 0 with a `why`. */
   minSpeechFrames?: number;
   minConfidence?: number | Record<string, number>;
+  minSpeechMass?: number | Record<string, number>;
 }
 
 /** Goodness values this close (nats) count as equal: the model's own noise. */
@@ -124,6 +125,7 @@ interface Measured {
   /** 10 ms frames of speech (energy), and the model's mean confidence in the expected phones where it put them. */
   speechFrames: number;
   confidence: number;
+  speechMass: number;
 }
 
 /** The rendition measured, or why it cannot be. */
@@ -155,7 +157,7 @@ async function measure(audio: Audio, target: Target, model: PhoneModel): Promise
     out.push({ unit: u, phone: p.alts[0]!, optional: !!p.optional, gop: gops[i]!, frames: sp, span: sp ? [at(sp[0]), at(sp[1])] : null });
   });
   const units = unitsOf(target);
-  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: meanOfUnitMeans(perUnit, units.length) };
+  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: meanOfUnitMeans(perUnit, units.length), speechMass: clip.speechMass };
 }
 
 /** As the model scorer measures it: each unit's mean confidence over its own frames, averaged over the units (0 for a unit with no frames). */
@@ -207,8 +209,9 @@ const skipped = (p: Measured['phones'][number]) => p.frames === null && p.option
 export type AccentScorer = (audio: Audio, target: Target) => Promise<AccentResult>;
 
 export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
-  const { models: given, load, native = {}, deviateBelow = 0.05, minSpeechFrames = MODEL_DEFAULTS.minSpeechFrames, minConfidence: floors } = opts;
+  const { models: given, load, native = {}, deviateBelow = 0.05, minSpeechFrames = MODEL_DEFAULTS.minSpeechFrames, minConfidence: floors, minSpeechMass: massFloors } = opts;
   const minConfidence = mergeFloors(MODEL_DEFAULTS.minConfidence, floors);
+  const minSpeechMass = mergeFloors(MODEL_DEFAULTS.minSpeechMass, massFloors);
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
@@ -241,7 +244,8 @@ export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
     if ('why' in m) return unscored(m.why);
     // As in the model scorer: no speech, or nothing like the target's phones, is not an accent to grade.
     if (m.speechFrames < minSpeechFrames) return { ...unscored('no speech heard'), score: 0 };
-    if (m.units.length > 1 && m.confidence < confidenceFloor(minConfidence, lang)) return { ...unscored("the target's phones were not heard"), score: 0 };
+    const unheard = m.units.length > 1 ? m.confidence < confidenceFloor(minConfidence, lang) : m.speechMass < confidenceFloor(minSpeechMass, lang);
+    if (unheard) return { ...unscored("the target's phones were not heard"), score: 0 };
     const place = (key: string, pooled: string, value: number) => {
       const own = given[key] ?? given[pooled];
       if (!own && Object.keys(given).length) fellBack++;

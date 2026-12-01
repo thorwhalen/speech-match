@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Single-unit targets (one kana) get their own floor, `minSpeechMass`: the model's mean non-blank probability over the sounding part of the clip (energy span), target-free, so a faint devoiced ス clears it while noise does not. Japanese only, measured on the evaluation set's single kana against white, brown, pink, breath-like, hum and click noises at three levels: right single kana 0.049 and up (0.081 and up with 2 s of silence around them), noises 0.030 at most; floor 0.04. No right single kana is gated, and the Japanese evaluation is unchanged (85/2/41 at 0.5). Mandarin has none: ZIPA hears phones in noise (non-blank mass about 0.84, above real syllables), so single Mandarin syllables stay ungated against noise (#21). Both the model and the accent scorer.
+
 ## 0.9.0
 
 From an adversarial review of 0.5-0.8.1 as a consumer meets it:

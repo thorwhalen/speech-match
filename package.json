@@ -1,6 +1,6 @@
 {
   "name": "speech-match",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Score a spoken word or syllable against a target, in the browser, with tunable tolerance: score(audio, target, {tolerance}) -> {score, per-unit detail}. Zero-download default (MFCC + DTW against a reference clip, cohort-normalised, plus Mandarin tone contours); the scorer is a pluggable argument.",
   "author": "Thor Whalen",
   "license": "MIT",

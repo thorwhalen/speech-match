@@ -215,6 +215,17 @@ describe('createModelScorer (fake model)', () => {
     expect(r.pass).toBe(true);
   });
 
+  it('a single-unit target has its own floor: the speech the model hears at all, whatever the target', async () => {
+    const strict = createModelScorer({ models: { ja: fakeModel(heardMap) }, minSpeechMass: { ja: 0.5 } });
+    // The fake model hears nothing but blanks here (non-blank mass 0.1 per frame): below the floor.
+    const r = await score(clip(''), { text: 'カ', lang: 'ja' }, { scorer: strict });
+    expect([r.score, r.detail.why]).toEqual([0, "the target's phones were not heard"]);
+    // Hearing the kana clears the default floor.
+    const ok = await score(clip('k a'), { text: 'カ', lang: 'ja' }, { scorer });
+    expect(ok.pass).toBe(true);
+    expect(ok.detail.speechMass as number).toBeGreaterThan(0.04);
+  });
+
   it('a floor passed for one language leaves the others at their defaults', async () => {
     const { mergeFloors, confidenceFloor, MODEL_DEFAULTS } = await import('../src/model/scorer');
     const merged = mergeFloors(MODEL_DEFAULTS.minConfidence, { ja: 0.05 });
