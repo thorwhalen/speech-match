@@ -42,6 +42,14 @@ describe('score', () => {
     expect((await score(noise, { ...target, text: 'ス', lang: 'ja' })).detail.why).not.toBe('no voice heard');
     // A voice passes the gate.
     expect((await score(mk(A), { ...target, text: 'カ', lang: 'ja' })).detail.why).toBeUndefined();
+    // A word all of whose morae may be devoiced is exempt too.
+    expect((await score(noise, { ...target, text: 'ふく', lang: 'ja' })).detail.why).not.toBe('no voice heard');
+    // A click far from a short voiced word does not dilute the voicing (only sounding frames count).
+    const v = mk(A).samples;
+    const clicked = new Float32Array(v.length + 28000);
+    for (let i = 0; i < 80; i++) clicked[800 + i] = i % 2 ? 0.9 : -0.9;
+    clicked.set(v, 28000);
+    expect((await score({ samples: clicked, sampleRate: 16000 }, { ...target, text: 'カ', lang: 'ja' })).detail.why).not.toBe('no voice heard');
   });
   it('accepts an injected scorer', async () => {
     const r = await score(mk(A), {}, { scorer: () => ({ score: 0.42, pass: false, units: [], detail: {} }) });

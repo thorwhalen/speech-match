@@ -57,12 +57,11 @@ export interface TemplateConfig {
   /** Seconds of silence assumed to wrap the speech: a clip with no speech scores 0. */
   minSpeechFrames: number;
   /**
-   * Share of the speech span's frames that carry a pitch, below which nothing like a voice was heard
-   * (noise, a breath, a tap): score 0 with `why: 'no voice heard'`. Speech has voiced frames, noise has
-   * none (measured on the evaluation set: right answers 0.22 and up, white, brown, pink, breath-like,
-   * click, burst and 50 Hz hum noises 0). A target that is one kana whose vowel may be devoiced (ス, ツ,
-   * キ…) is exempt: said alone it can have no voiced frame at all. A tone in the voice range (a hum at
-   * 150 Hz, a whistle) has a pitch and is not caught.
+   * Share of the frames that hold sound with a voice-like periodicity (YIN clarity 0.5 or more, 70-1100 Hz),
+   * below which nothing like a voice was heard (noise, a breath, a tap): score 0 with `why: 'no voice heard'`.
+   * Japanese whose every mora may be devoiced (ス, ツ, キ, ふく…) is exempt: said alone it can have no voiced
+   * frame at all. Whispering has no periodicity and is rejected, and a voice only below 70 Hz (deep creak) counts
+   * as unvoiced; a tone in the voice range (a 150 Hz hum, a vibrato tone) is not caught.
    */
   minVoiced: number;
   /** Reference segmentation into units: weight of spectral change vs energy (0: energy valleys only), and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
@@ -139,6 +138,8 @@ interface Prepared {
   /** MFCCs of the speech span, per warp. */
   feats: Map<number, Float64Array[]>;
   st: Array<number | null>;
+  /** Share of the frames that hold sound (energy) with a voice-like periodicity (YIN clarity >= 0.5, 70-1100 Hz): see `minVoiced`. */
+  voiced: number;
   /** Per-frame RMS over the whole clip. */
   rms: Float64Array;
   /** Seconds per frame (the hop). */
@@ -166,7 +167,18 @@ function prepare(audio: Audio, cfg: TemplateConfig, warps: number[], features: F
   const feats = new Map<number, Float64Array[]>();
   for (const a of warps) feats.set(a, act.end >= act.start ? features({ audio, samples: x, sampleRate: cfg.sampleRate, grid }, { from: act.start, to: act.end }, a) : []);
   const st = semitoneTrack(pitchTrack(x, cfg.sampleRate, grid.hop, frames));
-  const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st, rms: act.rms, hopS: grid.hop / cfg.sampleRate };
+  // Voicing for the noise gate: its own track up to 1100 Hz (high or sung voices; not below 70 Hz, where
+  // brown noise and mains hum turn periodic), read as clarity (a breathy or noisy voice keeps some), over
+  // the frames that hold sound only (a click far from a short word does not dilute it).
+  const vt = pitchTrack(x, cfg.sampleRate, grid.hop, frames, { maxHz: 1100 });
+  let on = 0;
+  let periodic = 0;
+  act.active.forEach((a, i) => {
+    if (!a) return;
+    on++;
+    if ((vt[i]?.clarity ?? 0) >= VOICED_CLARITY) periodic++;
+  });
+  const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st, voiced: on ? periodic / on : 0, rms: act.rms, hopS: grid.hop / cfg.sampleRate };
   if (!cache.has(audio)) cache.set(audio, new Map());
   cache.get(audio)!.set(key, p);
   return p;
@@ -206,7 +218,7 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
     const attempt = prepare(audio, cfg, cfg.warps, features);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
-    const voiced = voicedShare(attempt);
+    const voiced = attempt.voiced;
     if (voiced < cfg.minVoiced && !mayBeVoiceless(target)) return { ...empty('no voice heard'), detail: { why: 'no voice heard', voiced } };
     const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1], features), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
@@ -250,23 +262,17 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 
 type UnitOut = UnitScore & { detailTone?: number };
 
-/** Share of the speech span's frames with a pitch (the semitone track is null where there is none). */
-function voicedShare(p: Prepared): number {
-  const n = p.to - p.from + 1;
-  if (n <= 0) return 0;
-  let v = 0;
-  for (let i = p.from; i <= p.to; i++) if (p.st[i] !== null && p.st[i] !== undefined) v++;
-  return v / n;
-}
+/** YIN clarity at or above which a frame counts as voiced for the noise gate (right answers 0.58 and up on average, noise 0.33 at most). */
+const VOICED_CLARITY = 0.5;
 
-/** A single kana whose vowel may be devoiced (ス, ツ, キ…): said alone it may carry no voiced frame. */
+/** Japanese whose every mora may be devoiced (ス, ツ, キ, ふく…): said alone it may carry no voiced frame. */
 function mayBeVoiceless(target: Target): boolean {
   const lang = (target.lang ?? '').toLowerCase().split('-')[0];
   if (lang !== 'ja') return false;
   const units = unitsOf(target);
-  if (units.length !== 1 || units[0]!.kind !== 'mora') return false;
-  const slots = japanesePhones([units[0]!.label])[0];
-  return !!slots?.some((s) => s.optional);
+  if (!units.length || units.some((u) => u.kind !== 'mora')) return false;
+  const slots = japanesePhones(units.map((u) => u.label));
+  return slots.every((m) => !!m?.some((s) => s.optional));
 }
 
 /** A tone gate is on only for a finite number (a config that went through JSON turns Infinity into null). */

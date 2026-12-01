@@ -2,7 +2,8 @@
 
 ## 0.9.2
 
-- The template scorer (the default, and under the posteriorgram scorer) rejects noise beyond energy: an attempt whose speech span has a pitch on under 10% of its frames scores 0 with `why: 'no voice heard'` (`minVoiced`). Measured on the evaluation set: right answers 0.22 and up; white, brown, pink, breath-like, click, burst and 50 Hz hum noises 0. Noise that used to pass 11-14% of the time (template and posteriorgram, Japanese and Mandarin, with competitors) now passes 0%; right answers pass as before (TTS set 98/3/60 at 0.5; real recordings of a teacher unchanged). A single kana whose vowel may be devoiced (ス, ツ, キ...) is exempt. Not caught: a tone in the voice range (a 150 Hz hum or a vibrato tone still passed 13-14% of the time) (#23).
+- The template scorer (the default, and under the posteriorgram scorer) rejects noise beyond energy: an attempt whose sounding frames are under 10% voiced (YIN clarity 0.5 or more at 70-1100 Hz, from its own pitch track) scores 0 with `why: 'no voice heard'` (`minVoiced`). Measured on the evaluation set, each word against its reference with every other word as competitors: noise that used to pass 11-14% of the time (white, brown, pink, breath-like, clicks, a burst, 50 Hz hum; template and posteriorgram, Japanese and Mandarin) now passes 0%; right answers pass as before (Japanese 94%, Mandarin 99-100%; TTS set 98/3/60 at 0.5; real recordings of a teacher unchanged), and so do breathy ones (right answers with in-band noise added: 97-100%). Japanese whose every mora may be devoiced (ス, ツ, ふく) is exempt.
+  Not caught or not covered: a tone in the voice range (a 150 Hz hum or a vibrato tone passed 13-14%); whispering and a voice only below 70 Hz count as unvoiced; the exempt devoiceable Japanese has no other noise gate in the template and posteriorgram scorers, and the posteriorgram scorer's fallback without a reference is the model scorer with its own gates (#23).
 
 ## 0.9.1
 
