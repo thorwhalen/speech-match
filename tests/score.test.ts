@@ -57,6 +57,24 @@ describe('score', () => {
     const hum = { samples: Float32Array.from({ length: 16000 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 60 * i) / 16000) + 0.1 * Math.sin((2 * Math.PI * 120 * i) / 16000)), sampleRate: 16000 };
     expect((await score(hum, { ...target, text: 'カ', lang: 'ja' })).detail.why).toBe('no voice heard');
   });
+  it('passIfNearest passes a try closer to the target than to every competitor, and not another word', async () => {
+    const voice = (f1: number, f2: number, f0 = 140) => synth({ from: [f1, f2], to: [f1, f2], f0: [f0, f0] });
+    const target = { reference: mk(A), competitors: [mk(B), voice(500, 900), voice(400, 2000)] };
+    // A rough try at A (formants off), still nearer A than anything else.
+    const rough = voice(650, 1350, 180);
+    const strict = createTemplateScorer({ passBase: 2 }); // a pass mark nothing reaches
+    const kind = createTemplateScorer({ passBase: 2, passIfNearest: true });
+    expect((await score(rough, target, { scorer: strict })).pass).toBe(false);
+    const r = await score(rough, target, { scorer: kind });
+    expect(r.pass).toBe(true);
+    expect(r.detail.nearest).toBe(true);
+    // Another word (one of the competitors) is not nearest the target: it does not pass.
+    expect((await score(mk(B), target, { scorer: kind })).pass).toBe(false);
+    // Silence still fails first.
+    expect((await score({ samples: new Float32Array(16000), sampleRate: 16000 }, target, { scorer: kind })).pass).toBe(false);
+    // Too few competitors to judge "nearest": the pass mark alone.
+    expect((await score(rough, { reference: mk(A), competitors: [mk(B)] }, { scorer: kind })).pass).toBe(false);
+  });
   it('accepts an injected scorer', async () => {
     const r = await score(mk(A), {}, { scorer: () => ({ score: 0.42, pass: false, units: [], detail: {} }) });
     expect(r.score).toBe(0.42);
