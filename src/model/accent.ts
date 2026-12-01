@@ -67,7 +67,7 @@ export interface AccentOptions {
   native?: NativeTable;
   /** A phone below this native percentile is flagged as deviating. Default 0.05. */
   deviateBelow?: number;
-  /** As in the model scorer: less speech than this (10 ms frames), or a lower mean confidence in the target's phones, scores 0 with a `why`. */
+  /** As in the model scorer: less speech than this (10 ms frames), a lower mean confidence in the target's phones, or (single-unit targets) less speech the model hears at all (`minSpeechMass`), scores 0 with a `why`. */
   minSpeechFrames?: number;
   minConfidence?: number | Record<string, number>;
   minSpeechMass?: number | Record<string, number>;
@@ -244,8 +244,8 @@ export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
     if ('why' in m) return unscored(m.why);
     // As in the model scorer: no speech, or nothing like the target's phones, is not an accent to grade.
     if (m.speechFrames < minSpeechFrames) return { ...unscored('no speech heard'), score: 0 };
-    const unheard = m.units.length > 1 ? m.confidence < confidenceFloor(minConfidence, lang) : m.speechMass < confidenceFloor(minSpeechMass, lang);
-    if (unheard) return { ...unscored("the target's phones were not heard"), score: 0 };
+    const unheard = m.units.length > 1 ? m.confidence < confidenceFloor(minConfidence, lang) && "the target's phones were not heard" : m.speechMass < confidenceFloor(minSpeechMass, lang) && 'nothing like speech heard';
+    if (unheard) return { ...unscored(unheard), score: 0 };
     const place = (key: string, pooled: string, value: number) => {
       const own = given[key] ?? given[pooled];
       if (!own && Object.keys(given).length) fellBack++;

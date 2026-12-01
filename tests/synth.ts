@@ -1,4 +1,5 @@
 /** Test helper: synthetic "words": a harmonic source with a pitch contour through two formants that move over time. */
+import { seededRandom } from '../src/eval/degrade';
 import type { Audio } from '../src/types';
 
 export interface Voice {
@@ -11,6 +12,8 @@ export interface Voice {
 }
 
 export function synth({ from, to, f0, seconds = 0.5 }: Voice, sampleRate = 16000, lead = 0.2): Audio {
+  // Seeded: the same voice is the same audio on every run (unseeded noise made the scorer tests flaky).
+  const rnd = seededRandom(Math.round(f0[0] * 1000 + f0[1] * 7 + from[0] * 3 + from[1] + to[0] * 5 + to[1] * 11 + seconds * 100));
   const n = Math.round(seconds * sampleRate);
   const pad = Math.round(lead * sampleRate);
   const out = new Float32Array(n + 2 * pad);
@@ -28,7 +31,7 @@ export function synth({ from, to, f0, seconds = 0.5 }: Voice, sampleRate = 16000
       s += (Math.exp(-(((hz - f1) / 120) ** 2)) + 0.6 * Math.exp(-(((hz - f2) / 200) ** 2)) + 0.02) / h * Math.sin(h * phase);
     }
     const env = Math.min(1, i / 400, (n - i) / 400);
-    out[pad + i] = 0.2 * s * env + (Math.random() - 0.5) * 0.002;
+    out[pad + i] = 0.2 * s * env + (rnd() - 0.5) * 0.002;
   }
   return { samples: out, sampleRate };
 }

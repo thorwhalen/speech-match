@@ -63,7 +63,8 @@ export interface ModelScorerConfig {
   minConfidence: number | Record<string, number>;
   /**
    * For single-unit targets (one kana), which the confidence floor exempts: the model's mean non-blank
-   * probability over the sounding part of the clip, below which it heard nothing like speech: score 0.
+   * probability over the frames that hold sound, below which it heard nothing like speech: score 0
+   * (`why: 'nothing like speech heard'`).
    * Target-free, so a faint devoiced ス still clears it while noise does not. Per language; measured for
    * Japanese only (right single kana 0.049 and up, noises 0.030 at most); ZIPA hallucinates phones on
    * noise, so Mandarin has none.
@@ -253,9 +254,9 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     // A single unit is exempt from the confidence floor (one devoiced mora, ス said fast, is as faint to the
     // model as noise is); it has its own, target-free floor instead.
     detail.speechMass = clip.speechMass;
-    const unheard = units.length > 1 ? confidence < confidenceFloor(cfg.minConfidence, lang) : clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang);
+    const unheard = units.length > 1 ? confidence < confidenceFloor(cfg.minConfidence, lang) && "the target's phones were not heard" : clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang) && 'nothing like speech heard';
     if (unheard) {
-      detail.why = "the target's phones were not heard";
+      detail.why = unheard;
       total = 0;
     }
     const score = clamp01(total);
@@ -290,7 +291,7 @@ export interface Prepared {
   speechEnd: number;
   /** How many 10 ms frames hold speech (by energy): counted, not the span from the first to the last. */
   speechFrames: number;
-  /** The model's mean non-blank probability over the sounding part (energy span, 50 ms either side). */
+  /** The model's mean non-blank probability over the frames that hold sound (energy). */
   speechMass: number;
 }
 
@@ -303,12 +304,15 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
   const grid = gridFor(SR);
   const st = semitoneTrack(pitchTrack(x, SR, grid.hop, frameCount(x.length, grid)));
   const act = activity(x, grid, { pad: 0 });
-  const [from, to] = act.end >= act.start ? [(act.start * grid.hop) / SR - 0.05, (act.end * grid.hop + grid.win) / SR + 0.05] : [0, x.length / SR];
+  // Only frames that hold sound count: a breath or click away from a short kana must not dilute it.
+  const frames = act.active.length;
   let mass = 0;
   let n = 0;
   logp.forEach((row, t) => {
     const sec = model.frameOffset + t * model.frameSeconds - p / SR;
-    if (sec >= from && sec <= to) (mass += 1 - Math.exp(row[model.blank]!)), n++;
+    if (sec < 0 || sec > x.length / SR) return; // the silence the scorer padded on
+    const f = Math.round((sec * SR - grid.win / 2) / grid.hop);
+    if (f >= 0 && f < frames && act.active[f]) (mass += 1 - Math.exp(row[model.blank]!)), n++;
   });
   const speechMass = n ? mass / n : 0;
   return { speechMass, logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };

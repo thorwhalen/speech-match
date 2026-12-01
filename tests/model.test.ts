@@ -219,11 +219,32 @@ describe('createModelScorer (fake model)', () => {
     const strict = createModelScorer({ models: { ja: fakeModel(heardMap) }, minSpeechMass: { ja: 0.5 } });
     // The fake model hears nothing but blanks here (non-blank mass 0.1 per frame): below the floor.
     const r = await score(clip(''), { text: 'カ', lang: 'ja' }, { scorer: strict });
-    expect([r.score, r.detail.why]).toEqual([0, "the target's phones were not heard"]);
+    expect([r.score, r.detail.why]).toEqual([0, 'nothing like speech heard']);
     // Hearing the kana clears the default floor.
     const ok = await score(clip('k a'), { text: 'カ', lang: 'ja' }, { scorer });
     expect(ok.pass).toBe(true);
     expect(ok.detail.speechMass as number).toBeGreaterThan(0.04);
+  });
+
+  it('the speech floor reads only sounding frames, through padding and frame offset', async () => {
+    // Real padding and offset. The fake emits its phones from its first frames on, which with 0.15 s of padding and
+    // a 0.03 s offset puts 'k' in the padding (-0.08..-0.04 s) and 'a' at 0.02..0.06 s; the clip sounds for its
+    // first 0.25 s only. Counted: the sounding frames 0..0.25 s (blank, 'a' x3, blanks), not the padding.
+    const model = fakeModel(heardMap, undefined, 'fake-offset@0', { padSeconds: 0.15, frameOffset: 0.03 });
+    const strict = createModelScorer({ models: { ja: model }, minSpeechMass: { ja: 0.3 } });
+    const a = clip('k a');
+    a.samples.fill(0, 4000); // silence after 0.25 s
+    const r = await score(a, { text: 'カ', lang: 'ja' }, { scorer: strict });
+    expect(r.detail.speechMass as number).toBeGreaterThan(0.4); // about (3 x 1 + 3 x 0.1) / 6 = 0.55
+    expect(r.detail.why).not.toBe('nothing like speech heard');
+  });
+
+  it('only single-unit targets meet the speech floor; Mandarin has none', async () => {
+    const strict = createModelScorer({ models: { ja: fakeModel(heardMap) }, minSpeechMass: { ja: 0.99 } });
+    expect((await score(clip('m e r o N'), melon, { scorer: strict })).detail.why).toBeUndefined(); // multi-unit: confidence floor only
+    const zh = createModelScorer({ models: { zh: fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-zipa@mass') } });
+    const r = await score(clip('▁'), { text: 'mā', lang: 'zh' }, { scorer: zh });
+    expect(r.detail.why).not.toBe('nothing like speech heard');
   });
 
   it('a floor passed for one language leaves the others at their defaults', async () => {
