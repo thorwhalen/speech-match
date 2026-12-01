@@ -10,5 +10,5 @@ export default defineConfig({
   clean: false,
   target: 'es2022',
   platform: 'neutral',
-  external: [/^node:/, 'onnxruntime-web', 'onnxruntime-node'],
+  external: [/^node:/, /^onnxruntime-web(\/.*)?$/, 'onnxruntime-node'],
 });

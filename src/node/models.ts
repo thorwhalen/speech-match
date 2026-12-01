@@ -36,6 +36,7 @@ export async function nodeOrt(): Promise<OrtLike> {
     return (await import('onnxruntime-node' as string)) as unknown as OrtLike;
   } catch {
     try {
+      // The plain import: in Node it resolves to onnxruntime-web's Node build (its CPU-only browser build cannot run here).
       return (await import('onnxruntime-web' as string)) as unknown as OrtLike;
     } catch {
       throw new Error('a model scorer needs onnxruntime: npm install onnxruntime-node (or onnxruntime-web)');

@@ -86,6 +86,17 @@ On the same TTS set, against the default (Mandarin and Japanese together):
 
 On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.920 against 0.881, the right word top-scoring 98% against 94%, and at tolerance 0.25 it passes 83% of right words against 56%. It finds the wrong unit in 91% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 85% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
 
+### In a web page
+
+`speech-match/model` runs in the page: `npm install onnxruntime-web`, import the scorer, and your bundler does the rest (Vite and esbuild both emit the runtime's WebAssembly file next to the chunk that loads it, and nothing of it is fetched until a model scorer is first used). What a page pays, measured by `npm run smoke:browser` (below) on a laptop:
+
+- **Downloads, once:** the model (63 MB Japanese, 71 MB ZIPA), kept in the browser's Cache API under `speech-match-models`, so a reload or a later visit loads it from disk (about 0.3 s instead of 0.5-1 s); and onnxruntime's WebAssembly (14.8 MB, cached by the browser like any static file). The default runtime is onnxruntime-web's CPU-only build (`onnxruntime-web/wasm`); its full build would bring a 29.5 MB WebAssembly file for WebGPU, which the scorers do not use. Pass `load: { ort }` to choose another build.
+- **Scoring a word:** about 0.5 s on one thread. Serve the page cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`) and onnxruntime uses threads: about 0.15-0.2 s. Isolation also blocks cross-origin resources that do not opt in, so check embeds and the model host (`load: { host }` serves the model from your own server under the Hub's paths).
+- **Browsers:** Chromium, WebKit (Safari's engine) and Firefox all load the model, score, and reuse the cached model on reload. In a private window WebKit keeps the Cache API only in memory, so there the model downloads on every visit.
+- **Progress:** `load: { onProgress(loaded, total) }` reports the model download, for a progress bar on first use.
+
+`npm run smoke:browser` (dev, not in CI: it needs the model files from any `--scorer model` run in `~/.cache/speech-match/models`) bundles a page that imports `speech-match/model` as a consumer would, serves it and the cached model from localhost, and drives a headless browser (Playwright's, from its cache: `BROWSER=webkit|firefox`, `--isolated`, `EPHEMERAL=1` for a private-window profile): load the model, score a clip, reload, and check the model came from the Cache API.
+
 ### Posteriorgram DTW
 
 ```ts

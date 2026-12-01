@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- The model loader's default runtime is onnxruntime-web's CPU-only build (`onnxruntime-web/wasm`): a page now ships a 14.8 MB WebAssembly file instead of the 29.5 MB WebGPU-capable one, with the same scores. In Node, `speech-match/node` keeps the plain import (its Node build); loading with the browser default in Node now fails with a message saying so.
+- `npm run smoke:browser`: a headless-browser smoke test of `speech-match/model` (bundle, serve, load, score, Cache API reuse on reload), measured in Chromium, WebKit and Firefox; findings in the README ("In a web page").
+
 ## 0.8.0
 
 - Accent scoring in `speech-match/model`: `createAccentScorer()` returns per-phone goodness of pronunciation placed among native renditions (native percentile, `deviates` below the 5th), per-unit and utterance scores, and for Mandarin a tone entry per syllable. Native statistics ship per model (`NATIVE_GOP`, from synthetic voices; `scripts/` rebuilds them); `buildNativeTable()` measures them from your own native recordings (recommended: a teacher's; one speaker per table, the base only where your renditions are too few to pool), `nativeSamples()` gives one rendition's values. Passing `native` for one model leaves the shipped statistics in place for the others.

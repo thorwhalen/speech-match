@@ -1,7 +1,7 @@
 /**
  * `loadPhoneModel(spec)`: fetch an ONNX phone recogniser (through a cache), open it with
  * onnxruntime, and wrap it as a `PhoneModel`. The runtime and the byte source are arguments:
- * by default onnxruntime-web (an optional peer dependency) and the browser's Cache API, so the
+ * by default onnxruntime-web's CPU-only build (an optional peer dependency) and the browser's Cache API, so the
  * 60-70 MB download happens once per browser; Node passes onnxruntime-node and a folder cache
  * (`speech-match/node`).
  */
@@ -10,7 +10,7 @@ import { modelUrl } from './specs';
 import type { FetchBytes, ModelSpec, OrtLike, PhoneModel } from './types';
 
 export interface LoadOptions {
-  /** onnxruntime module; default `import('onnxruntime-web')`. */
+  /** onnxruntime module; default `import('onnxruntime-web/wasm')` (the CPU-only build). */
   ort?: OrtLike | (() => Promise<OrtLike>);
   /** Where the bytes come from; default `cachedFetch()` (Cache API when present, else plain fetch). */
   fetchBytes?: FetchBytes;
@@ -75,11 +75,20 @@ function logSoftmaxRows(data: Float32Array, frames: number, v: number, alreadyLo
 }
 
 export async function loadPhoneModel(spec: ModelSpec, opts: LoadOptions = {}): Promise<PhoneModel> {
-  const ortArg = opts.ort ?? (() => import('onnxruntime-web') as unknown as Promise<OrtLike>);
+  // The CPU-only build: its WebAssembly is 14.8 MB where the default build's (WebGPU-capable) is 29.5 MB,
+  // and the scorers only run on the CPU. Pass `ort` for another build (e.g. WebGPU).
+  const ortArg = opts.ort ?? (() => import('onnxruntime-web/wasm') as unknown as Promise<OrtLike>);
   const ort = typeof ortArg === 'function' ? await ortArg() : ortArg;
   const fetchBytes = opts.fetchBytes ?? cachedFetch();
   const bytes = await fetchBytes(modelUrl(spec, opts.host), { spec, onProgress: opts.onProgress });
-  const session = await ort.InferenceSession.create(bytes, opts.sessionOptions);
+  let session;
+  try {
+    session = await ort.InferenceSession.create(bytes, opts.sessionOptions);
+  } catch (e) {
+    const inNode = typeof (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node === 'string' && typeof (globalThis as { window?: unknown }).window === 'undefined';
+    if (inNode && !opts.ort) throw new Error(`${spec.name}: the default runtime is onnxruntime-web's browser build; in Node use speech-match/node (loadPhoneModelNode, createModelScorerNode) or pass \`ort\` (${String(e)})`);
+    throw e;
+  }
   const outName = session.outputNames[0]!;
   const v = spec.vocab.length;
   return {
