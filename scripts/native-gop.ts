@@ -9,8 +9,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { deciles, phoneGops, type NativeTable } from '../src/model/accent';
-import { prepare, toSlots, unitPhones } from '../src/model/scorer';
+import { deciles, nativeSamples, type NativeTable } from '../src/model/accent';
 import { JA_HUBERT, ZIPA_SMALL } from '../src/model/specs';
 import { loadPhoneModelNode, readWav } from '../src/node';
 import type { PhoneModel } from '../src/model/types';
@@ -22,32 +21,16 @@ const zhClips = (JSON.parse(readFileSync(join(toneDir, 'clips.json'), 'utf8')).c
 const jaClips = (JSON.parse(readFileSync(join(nativeDir, 'ja-clips.json'), 'utf8')).clips as Array<{ file: string; text: string }>).map((c) => ({ file: join(nativeDir, c.file), text: c.text, lang: 'ja' }));
 
 async function collect(model: PhoneModel, clips: Array<{ file: string; text: string; lang: string }>) {
-  const byPhone = new Map<string, number[]>();
-  let skipped = 0;
+  const byKey = new Map<string, number[]>();
+  const add = (k: string, v: number) => byKey.set(k, [...(byKey.get(k) ?? []), v]);
   for (const [n, c] of clips.entries()) {
-    const phones = unitPhones({ text: c.text, lang: c.lang }, c.lang);
-    const flat = phones && toSlots(phones, model);
-    if (!phones || !flat) {
-      skipped++;
-      continue;
-    }
-    const clip = await prepare(readWav(c.file), model);
-    const { gops, spans } = phoneGops(clip.logp, flat.slots, model.blank);
-    const nextInUnit = new Map<number, number>();
-    flat.slots.forEach((_, i) => {
-      const u = flat.unitOf[i]!;
-      if (u < 0) return;
-      const j = nextInUnit.get(u) ?? 0;
-      nextInUnit.set(u, j + 1);
-      const p = phones[u]![j]!;
-      if (!Number.isFinite(gops[i]!) || (spans[i] === null && p.optional)) return;
-      for (const key of [p.alts[0]!, '*']) byPhone.set(key, [...(byPhone.get(key) ?? []), gops[i]!]);
-    });
+    // One clip at a time (not buildNativeTable's array), to keep memory flat; the per-clip values are the same function's.
+    for (const [k, v] of await nativeSamples(readWav(c.file), { text: c.text, lang: c.lang }, model)) (add(k, v), add(k.startsWith('tone') ? 'tone *' : '*', v));
     if ((n + 1) % 300 === 0) console.error(`  ${model.id}: ${n + 1}/${clips.length}`);
   }
   const out: NativeTable[string] = {};
-  for (const [phone, xs] of [...byPhone].sort(([a], [b]) => (a < b ? -1 : 1))) if (xs.length >= 20) out[phone] = { n: xs.length, quantiles: deciles(xs).map((v) => Math.round(v * 1000) / 1000) };
-  console.error(`${model.id}: ${Object.keys(out).length - 1} phones with 20+ native samples (${skipped} clips skipped); pooled deciles ${JSON.stringify(out['*']?.quantiles)}`);
+  for (const [k, xs] of [...byKey].sort(([a], [b]) => (a < b ? -1 : 1))) if (xs.length >= 20) out[k] = { n: xs.length, quantiles: deciles(xs).map((v) => Math.round(v * 1000) / 1000) };
+  console.error(`${model.id}: ${Object.keys(out).length} keys with 20+ native samples; pooled deciles ${JSON.stringify(out['*']?.quantiles)}`);
   return out;
 }
 

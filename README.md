@@ -99,6 +99,28 @@ The default's method (DTW against the reference, compared with the competitors, 
 
 On the same set it is strictest on near misses for the right words it passes, and the best of the three on a voice unlike the reference's; it is weaker than the default at telling Japanese words apart. Overall: near-miss ROC area 0.909 (default 0.902), the wrong unit found in 90% of near misses (87%), and at tolerance 0.25 it passes 91% of right words against the default's 74% with no more wrong words passing (0% at 0.25, 3% at 0.5); ROC area 0.997 (0.998), top-1 95% (96%), boundaries 24 ms (17 ms). Japanese: near misses pass 34% at 0.5 (default 52%), but the right word is top-scoring only 86% of the time (96%) and the near-miss ROC area is 0.902 (0.947). On the voice that is not the reference's: ROC area 1.000, near-miss ROC area 0.936 (default 0.881), top-1 99% (94%), and 92% of right words pass at 0.25 (56%). Give it competitors where you can: that is how it was measured; without them it falls back on an absolute cost curve calibrated for its own distance.
 
+### Accent
+
+```ts
+import { createAccentScorer, buildNativeTable, NATIVE_GOP } from 'speech-match/model';
+
+const accent = createAccentScorer();
+const a = await accent(attempt, { text: 'chī fàn', lang: 'zh' });
+a.score;    // 0..1: 1 = as good as the median native speaker, phone by phone
+a.phones;   // [{ phone, unit, heard, gop, percentile, score, deviates, span }, ...], then one { phone: 'tone 1', ... } per syllable
+a.units;    // per syllable or mora
+```
+
+Beyond right or wrong: each expected phone's goodness of pronunciation (as in the model-backed scorer) is placed among the same phone's goodness in native renditions, its native percentile; a phone below 5% of natives is flagged (`deviates`). Mandarin syllables also get a tone entry: the learned tone classifier's log-probability of the expected tone, placed among natives the same way. The shipped native statistics (`NATIVE_GOP`) come from synthetic voices saying words the evaluation set does not use. On real recordings of a native speaker they flag many more phones than on synthetic ones: build them from your teacher's own recordings, in the browser, so they never leave it:
+
+```ts
+const model = /* the PhoneModel the accent scorer uses, e.g. loadPhoneModel(ZIPA_SMALL) */;
+const table = await buildNativeTable(teacherClips.map((c) => ({ audio: c.audio, target: c.target })), model, { base: NATIVE_GOP[ZIPA_SMALL.name] });
+const accent = createAccentScorer({ models: { zh: model }, native: { [ZIPA_SMALL.name]: table } });
+```
+
+On the evaluation set, right words score 0.84 on average with 2% of phones flagged; the score separates right words from near misses at ROC area 0.84 (Mandarin 0.87), the lowest-scoring unit is the wrong one in 89% of near misses, and a phone of the wrong unit is flagged in 78%. It is a phone-level judgement from a model trained on native speech, not a rating of accent by people: checking it against people's ratings of learners is still to do.
+
 ## CLI
 
 ```bash
