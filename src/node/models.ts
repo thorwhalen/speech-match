@@ -6,9 +6,10 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { loadPhoneModel, type LoadOptions } from '../model/onnx';
+import { loadPhoneModel, readBody, type LoadOptions } from '../model/onnx';
 import { createModelScorer, type ModelScorerOptions } from '../model/scorer';
 import { createPosteriorgramScorer, type PosteriorgramOptions } from '../model/posteriorgram';
+import { createAccentScorer, type AccentOptions } from '../model/accent';
 import type { FetchBytes, ModelSpec, OrtLike, PhoneModel } from '../model/types';
 
 export const defaultModelCacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'speech-match', 'models');
@@ -18,10 +19,7 @@ export function folderCache(dir: string = defaultModelCacheDir()): FetchBytes {
   return async (url, { spec, onProgress }) => {
     const path = join(dir, spec.name, spec.revision, spec.file);
     if (existsSync(path) && statSync(path).size === spec.bytes) return new Uint8Array(readFileSync(path));
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`model download failed: HTTP ${res.status} for ${url}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    onProgress?.(bytes.length, spec.bytes);
+    const bytes = await readBody(await fetch(url), spec.bytes, onProgress);
     if (bytes.length !== spec.bytes) throw new Error(`model download: got ${bytes.length} bytes, expected ${spec.bytes} (${url})`);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(`${path}.part`, bytes);
@@ -58,4 +56,10 @@ export const createModelScorerNode = (opts: ModelScorerOptions & { cacheDir?: st
 export const createPosteriorgramScorerNode = (opts: PosteriorgramOptions & { cacheDir?: string } = {}) => {
   const { cacheDir, load, ...rest } = opts;
   return createPosteriorgramScorer({ ...rest, load: { ort: nodeOrt, fetchBytes: folderCache(cacheDir), ...load } });
+};
+
+/** `createAccentScorer` with Node defaults for loading the models (folder cache, onnxruntime-node). */
+export const createAccentScorerNode = (opts: AccentOptions & { cacheDir?: string } = {}) => {
+  const { cacheDir, load, ...rest } = opts;
+  return createAccentScorer({ ...rest, load: { ort: nodeOrt, fetchBytes: folderCache(cacheDir), ...load } });
 };

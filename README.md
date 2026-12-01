@@ -60,14 +60,15 @@ The scorer is a keyword argument: `score(audio, target, { scorer })`, a function
 ## The model-backed scorer
 
 ```ts
-import { createModelScorer } from 'speech-match/model';   // npm install onnxruntime-web
+import { score } from 'speech-match';
+import { createModelScorer } from 'speech-match/model';   // npm install onnxruntime-web (Node: speech-match/node's createModelScorerNode)
 
 const scorer = createModelScorer();   // Japanese and Mandarin phone recognisers, fetched on first use
 const r = await score(attempt, { text: 'メロン', lang: 'ja' }, { scorer });
-r.units;  // [{ label: 'メ', expected: 'm e', heard: 'm e', span, score }, ..., { label: 'ン', expected: 'N', heard: '', span, score }]  (a dropped ン scores low)
+r.units;  // [{ label: 'メ', expected: 'm e', heard: 'm e', phones: { expected: 'm e', heard: 'm e' }, span, score }, ..., { label: 'ン', expected: 'N', heard: '', ... }]  (a dropped ン scores low; for Mandarin expected/heard are tones and `phones` the sounds)
 ```
 
-A phone recogniser (CTC) hears the attempt, and each unit is scored by how much likelihood the attempt loses when that unit must be its expected phones rather than anything at all, nothing included (segmentation-free goodness of pronunciation), so a dropped ン or ッ counts as wrong. It needs no reference and no competitors, so the learner's voice does not have to resemble the teacher's. Unit spans come from the alignment. Mandarin tones still come from the pitch, against the reference's contour over the same syllable when there is a reference (the phone model has no tones). Languages without a model, and targets without `text`, go to the default scorer (`fallback`).
+A phone recogniser (CTC) hears the attempt, and each unit is scored by how much likelihood the attempt loses when that unit must be its expected phones rather than anything at all, nothing included (segmentation-free goodness of pronunciation), so a dropped ン or ッ counts as wrong. It needs no reference and no competitors, so the learner's voice does not have to resemble the teacher's. Unit spans come from the alignment. Mandarin tones still come from the pitch, against the reference's contour over the same syllable when there is a reference (the phone model has no tones). Silence, a blip, or noise is not a word: under 40 ms of speech scores 0 (`detail.why: 'no speech heard'`), and so does audio where the model is barely sure of the target's phones anywhere (`"the target's phones were not heard"`; `minConfidence`, per language), since goodness of pronunciation alone is relative and would let silence pass. Languages without a model, text that is not kana or pinyin, and phones a model cannot spell go to the default scorer (`fallback`, which needs a reference); the result says why in `detail.fallbackReason`, and if the fallback fails too its error says why it was called.
 
 The models are fetched at runtime from the Hugging Face Hub, pinned to a revision, and cached (the browser's Cache API; in Node a folder, `~/.cache/speech-match/models`), never bundled:
 
@@ -81,10 +82,10 @@ On the same TTS set, against the default (Mandarin and Japanese together):
 | at tolerance | right word passes | other word passes | one unit wrong passes |
 |---|---|---|---|
 | 0.25 | 79% (default 74%) | 0% (0%) | 16% (10%) |
-| 0.5 | 94% (98%) | 2% (3%) | 44% (60%) |
-| 0.75 | 98% (100%) | 12% (21%) | 86% (89%) |
+| 0.5 | 93% (98%) | 2% (3%) | 44% (60%) |
+| 0.75 | 97% (100%) | 10% (21%) | 86% (89%) |
 
-On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.920 against 0.881, the right word top-scoring 98% against 94%, and at tolerance 0.25 it passes 83% of right words against 56%. It finds the wrong unit in 91% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 85% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
+On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.920 against 0.881, the right word top-scoring 98% against 94%, and at tolerance 0.25 it passes 83% of right words against 56%. It finds the wrong unit in 91% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 84% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
 
 ### In a web page
 
@@ -100,10 +101,11 @@ On this set the default has an advantage it will not have with learners: most at
 ### Posteriorgram DTW
 
 ```ts
+import { score } from 'speech-match';
 import { createPosteriorgramScorer } from 'speech-match/model';
 
 const scorer = createPosteriorgramScorer();   // same models, same cache
-await score(attempt, { reference, competitors, text, lang }, { scorer });
+const r = await score(attempt, { reference, competitors, text, lang }, { scorer });
 ```
 
 The default's method (DTW against the reference, compared with the competitors, units carried over from the reference, tones from pitch) on the phone models' per-frame posteriors instead of MFCCs (the CTC blank left out and each frame renormalised over the phones). Two voices saying the same word differ in spectrum but much less in phone posteriors. It needs a reference, works in any language (ZIPA is a universal phone recogniser) and needs no target text. Without a reference it falls back to the model-backed scorer above. The template's two seams it uses are public: `createTemplateScorer(config, { features, distance })`.
@@ -113,10 +115,11 @@ On the same set it is strictest on near misses for the right words it passes, an
 ### Accent
 
 ```ts
-import { createAccentScorer, buildNativeTable, NATIVE_GOP } from 'speech-match/model';
+import { createAccentScorer, buildNativeTable, NATIVE_GOP, loadPhoneModel, ZIPA_SMALL } from 'speech-match/model';
 
-const accent = createAccentScorer();
+const accent = createAccentScorer();   // Node: speech-match/node's createAccentScorerNode
 const a = await accent(attempt, { text: 'chī fàn', lang: 'zh' });
+a.detail.why;  // set when it could not score (score NaN), or heard no speech / nothing like the target (score 0)
 a.score;    // 0..1: 1 = as good as the median native speaker, phone by phone
 a.phones;   // [{ phone, unit, heard, gop, percentile, score, deviates, span }, ...], then one { phone: 'tone 1', ... } per syllable
 a.units;    // per syllable or mora
@@ -125,7 +128,7 @@ a.units;    // per syllable or mora
 Beyond right or wrong: each expected phone's goodness of pronunciation (as in the model-backed scorer) is placed among the same phone's goodness in native renditions, its native percentile; a phone below 5% of natives is flagged (`deviates`). Mandarin syllables also get a tone entry: the learned tone classifier's log-probability of the expected tone, placed among natives the same way. The shipped native statistics (`NATIVE_GOP`) come from synthetic voices saying words the evaluation set does not use. On real recordings of a native speaker they flag many more phones than on synthetic ones: build them from your teacher's own recordings, in the browser, so they never leave it:
 
 ```ts
-const model = /* the PhoneModel the accent scorer uses, e.g. loadPhoneModel(ZIPA_SMALL) */;
+const model = await loadPhoneModel(ZIPA_SMALL);   // the model the accent scorer uses for zh (Node: loadPhoneModelNode)
 const table = await buildNativeTable(teacherClips.map((c) => ({ audio: c.audio, target: c.target })), model, { base: NATIVE_GOP[ZIPA_SMALL.name] });
 const accent = createAccentScorer({ models: { zh: model }, native: { [ZIPA_SMALL.name]: table } });
 ```

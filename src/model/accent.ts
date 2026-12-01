@@ -13,13 +13,13 @@
 import { ctcAlign, greedyDecode, type Slot } from './ctc';
 import { loadPhoneModel, type LoadOptions } from './onnx';
 import { NATIVE_GOP } from './native-gop';
-import { prepare, toSlots, unitPhones } from './scorer';
+import { confidenceFloor, MODEL_DEFAULTS, prepare, toSlots, unitPhones, unitPhonesWhy } from './scorer';
 import { JA_HUBERT, ZIPA_SMALL } from './specs';
 import type { PhoneModel } from './types';
 import { contour } from '../dsp/tone';
 import { toneProbs } from '../dsp/tone-learned';
 import { parsePinyin, spokenTones, unitsOf } from '../units';
-import type { Audio, Target } from '../types';
+import type { Audio, Target, UnitScore } from '../types';
 
 /** A phone's goodness of pronunciation over native renditions: how many, and its deciles (0%, 10%, ..., 100%). */
 export interface NativePhoneStats {
@@ -49,9 +49,10 @@ export interface PhoneAccent {
 }
 
 export interface AccentResult {
-  /** 0..1: the mean phone score. */
+  /** 0..1: the mean phone score. NaN when the attempt could not be scored (`detail.why` says why); 0 when no speech, or nothing like the target, was heard. */
   score: number;
-  units: Array<{ label: string; score: number; phones: PhoneAccent[] }>;
+  /** Per unit, as `score()` reports units: its label and kind, its span in the attempt (seconds), its mean phone score, its phones. */
+  units: Array<{ label: string; kind: UnitScore['kind']; score: number; span?: [number, number]; phones: PhoneAccent[] }>;
   phones: PhoneAccent[];
   detail: Record<string, unknown>;
 }
@@ -66,6 +67,9 @@ export interface AccentOptions {
   native?: NativeTable;
   /** A phone below this native percentile is flagged as deviating. Default 0.05. */
   deviateBelow?: number;
+  /** As in the model scorer: less speech than this (10 ms frames), or a lower mean confidence in the target's phones, scores 0 with a `why`. */
+  minSpeechFrames?: number;
+  minConfidence?: number | Record<string, number>;
 }
 
 /** Goodness values this close (nats) count as equal: the model's own noise. */
@@ -117,30 +121,40 @@ interface Measured {
   tones: Array<{ unit: number; tone: number; value: number; heard: number; span: [number, number] }>;
   units: ReturnType<typeof unitsOf>;
   logp: Float32Array[];
+  /** 10 ms frames of speech (energy), and the model's mean confidence in the expected phones where it put them. */
+  speechFrames: number;
+  confidence: number;
 }
 
-async function measure(audio: Audio, target: Target, model: PhoneModel): Promise<Measured | null> {
+/** The rendition measured, or why it cannot be. */
+async function measure(audio: Audio, target: Target, model: PhoneModel): Promise<Measured | { why: string }> {
   const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
   const phones = unitPhones(target, lang);
-  const flat = phones && toSlots(phones, model);
-  if (!phones || !flat) return null;
+  if (!phones) return { why: unitPhonesWhy(target, lang) ?? 'no phones for the target' };
+  const flat = toSlots(phones, model);
+  if (!flat) return { why: `${model.id} cannot spell every phone of the target` };
   const clip = await prepare(audio, model);
   const { gops, spans, best } = phoneGops(clip.logp, flat.slots, model.blank);
-  if (!Number.isFinite(best)) return null;
+  if (!Number.isFinite(best)) return { why: 'too short for the expected phones' };
   const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
   const out: Measured['phones'] = [];
   const nextInUnit = new Map<number, number>();
-  flat.slots.forEach((_, i) => {
+  let confSum = 0;
+  let confN = 0;
+  flat.slots.forEach((slot, i) => {
     const u = flat.unitOf[i]!;
     if (u < 0) return; // a word-boundary slot, not a phone
     const j = nextInUnit.get(u) ?? 0;
     nextInUnit.set(u, j + 1);
     const p = phones[u]![j]!;
     const sp = spans[i] ?? null;
+    if (sp && slot.tokens !== 'any') {
+      for (let t = sp[0]; t < sp[1]; t++) (confSum += Math.max(...slot.tokens.map((tok) => Math.exp(clip.logp[t]![tok]!)))), confN++;
+    }
     out.push({ unit: u, phone: p.alts[0]!, optional: !!p.optional, gop: gops[i]!, frames: sp, span: sp ? [at(sp[0]), at(sp[1])] : null });
   });
   const units = unitsOf(target);
-  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp };
+  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: confN ? confSum / confN : 0 };
 }
 
 /** Where each unit is (seconds): from its first phone to the next unit's first phone, the last one to the end of the speech. */
@@ -178,8 +192,11 @@ function measureTones(target: Target, n: number, phones: Measured['phones'], cli
 /** A skipped optional phone (a devoiced vowel left out) is as native as it gets; it is not a native sample either. */
 const skipped = (p: Measured['phones'][number]) => p.frames === null && p.optional;
 
-export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, target: Target) => Promise<AccentResult | null> {
-  const { models: given, load, native = {}, deviateBelow = 0.05 } = opts;
+/** Scores how native-like an attempt is; see `createAccentScorer`. */
+export type AccentScorer = (audio: Audio, target: Target) => Promise<AccentResult>;
+
+export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
+  const { models: given, load, native = {}, deviateBelow = 0.05, minSpeechFrames = MODEL_DEFAULTS.minSpeechFrames, minConfidence = MODEL_DEFAULTS.minConfidence } = opts;
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
@@ -195,19 +212,24 @@ export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, tar
   };
 
   return async (audio, target) => {
+    const unscored = (why: string): AccentResult => ({ score: NaN, units: [], phones: [], detail: { why } });
     const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
-    if (!unitPhones(target, lang)) return null;
+    const noPhones = unitPhonesWhy(target, lang);
+    if (noPhones) return unscored(noPhones);
     const modelP = modelFor(lang);
-    if (!modelP) return null;
+    if (!modelP) return unscored(`no phone model for language "${lang}"`);
     const model = await modelP;
     // Your table for this model, phone by phone, falling back on the shipped one; neither: nothing to place the phones among.
     const name = model.id.split('@')[0]!;
     const given = native[name] ?? {};
     const shipped = NATIVE_GOP[name] ?? {};
-    if (!Object.keys(given).length && !Object.keys(shipped).length) return null;
+    if (!Object.keys(given).length && !Object.keys(shipped).length) return unscored(`no native statistics for ${model.id}`);
     let fellBack = 0;
     const m = await measure(audio, target, model);
-    if (!m) return null;
+    if ('why' in m) return unscored(m.why);
+    // As in the model scorer: no speech, or nothing like the target's phones, is not an accent to grade.
+    if (m.speechFrames < minSpeechFrames) return { ...unscored('no speech heard'), score: 0 };
+    if (m.confidence < confidenceFloor(minConfidence, lang)) return { ...unscored("the target's phones were not heard"), score: 0 };
     const place = (key: string, pooled: string, value: number) => {
       const own = given[key] ?? given[pooled];
       if (!own && Object.keys(given).length) fellBack++;
@@ -228,7 +250,11 @@ export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, tar
     const mean = (xs: PhoneAccent[]) => (xs.length ? xs.reduce((s, p) => s + p.score, 0) / xs.length : NaN);
     return {
       score: mean(scored),
-      units: m.units.map((s, u) => ({ label: s.label, score: mean(scored.filter((p) => p.unit === u)), phones: all.filter((p) => p.unit === u) })),
+      units: m.units.map((s, u) => {
+        const own = all.filter((p) => p.unit === u);
+        const spans = own.filter((p) => p.span && !p.phone.startsWith('tone')).map((p) => p.span!);
+        return { label: s.label, kind: s.kind, score: mean(scored.filter((p) => p.unit === u)), ...(spans.length ? { span: [Math.min(...spans.map((x) => x[0])), Math.max(...spans.map((x) => x[1]))] as [number, number] } : {}), phones: own };
+      }),
       phones: all,
       detail: { scorer: `accent:${model.id}`, native: Object.keys(given).length ? 'given' : 'shipped', ...(fellBack ? { shippedFallbacks: fellBack } : {}), deviating: all.filter((p) => p.deviates).map((p) => p.phone) },
     };
@@ -241,7 +267,7 @@ export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, tar
  */
 export async function nativeSamples(audio: Audio, target: Target, model: PhoneModel): Promise<Array<[string, number]>> {
   const m = await measure(audio, target, model);
-  if (!m) return [];
+  if ('why' in m) return [];
   return [...m.phones.filter((p) => !skipped(p) && Number.isFinite(p.gop)).map((p): [string, number] => [p.phone, p.gop]), ...m.tones.map((t): [string, number] => [`tone ${t.tone}`, t.value])];
 }
 

@@ -198,6 +198,28 @@ describe('createModelScorer (fake model)', () => {
     expect((r.detail.units as Array<Record<string, unknown>>).every((u) => !('referenceGop' in u))).toBe(true);
   });
 
+  it('silence and a 30 ms blip are no speech; a sound the model is unsure of is not the target', async () => {
+    const silent = await score({ samples: new Float32Array(16000), sampleRate: 16000 }, melon, { scorer });
+    expect([silent.score, silent.pass, silent.detail.why]).toEqual([0, false, 'no speech heard']);
+    const blip = await score({ samples: Float32Array.from({ length: 480 }, (_, i) => 0.3 * Math.sin(i / 5)), sampleRate: 16000 }, melon, { scorer });
+    expect(blip.detail.why).toBe('no speech heard');
+    const unsure = createModelScorer({ models: { ja: fakeModel(heardMap) }, minConfidence: 0.95 }); // the fake model is 0.9 sure
+    const r = await score(clip('m e r o N'), melon, { scorer: unsure });
+    expect([r.score, r.detail.why]).toEqual([0, "the target's phones were not heard"]);
+  });
+
+  it('units carry the phones expected and heard', async () => {
+    const r = await score(clip('m e r a N'), melon, { scorer });
+    expect(r.units.map((u) => u.phones)).toEqual([{ expected: 'm e', heard: 'm e' }, { expected: 'r o', heard: 'r a' }, { expected: 'N', heard: 'N' }]);
+  });
+
+  it('when the fallback cannot score either, the error says why the model scorer handed over', async () => {
+    const strict = createModelScorer({ models: { ja: fakeModel(heardMap) } }); // default fallback: the template, which needs a reference
+    await expect(score(clip('b o'), { text: 'bonjour', lang: 'fr' }, { scorer: strict })).rejects.toThrow(/no phone table for language "fr".*needs a reference/);
+    const ok = await score(clip('b o'), { text: 'bonjour', lang: 'fr' }, { scorer });
+    expect(ok.detail.fallbackReason).toMatch('no phone table for language "fr"');
+  });
+
   it('retries a model that failed to load', async () => {
     let calls = 0;
     const flaky = createModelScorer({

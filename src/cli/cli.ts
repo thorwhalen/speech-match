@@ -1,6 +1,6 @@
 /**
  * CLI.
- *   speech-match score <attempt.wav> <reference.wav> [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...] [--scorer template|model|posteriorgram]
+ *   speech-match score <attempt.wav> [<reference.wav>] [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...] [--scorer template|model|posteriorgram]
  *   speech-match evaluate <set-dir> [--tolerance 0..1] [--json report.json] [--scorer template|model|posteriorgram]
  *   speech-match make-tts-set <out-dir> [--conditions clean,noise,...]     (macOS: builds a set from the system voices)
  * `score` is also what a bare `speech-match a.wav b.wav` runs. WAV files are 16-bit PCM.
@@ -14,10 +14,11 @@ import type { Scorer } from '../types';
 import { score } from '../score';
 
 const USAGE = `usage:
-  speech-match score <attempt.wav> <reference.wav> [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...] [--scorer template|model|posteriorgram]
+  speech-match score <attempt.wav> [<reference.wav>] [--text T] [--lang zh|ja] [--tolerance 0..1] [--against other.wav ...] [--scorer template|model|posteriorgram]
   speech-match evaluate <set-dir> [--tolerance 0..1] [--json report.json] [--scorer template|model|posteriorgram]
 
-  --scorer model: phone recognisers (Japanese HuBERT, ZIPA for Mandarin) scoring the target's phones;
+  --scorer model: phone recognisers (Japanese HuBERT, ZIPA for Mandarin) scoring the target's phones
+    (no reference needed: give --text and --lang);
   --scorer posteriorgram: the default's DTW against the reference, on the same models' phone posteriors.
   Both download the models once into ~/.cache/speech-match/models (63 + 71 MB); need onnxruntime-node.
   speech-match make-tts-set <out-dir> [--conditions clean,voice-down,voice-up,noise]`;
@@ -30,12 +31,15 @@ const fail = (msg: string): never => {
 
 const SCORERS: Record<string, () => Scorer | undefined> = { template: () => undefined, model: () => createModelScorerNode(), posteriorgram: () => createPosteriorgramScorerNode() };
 const scorerOf = (name = 'template'): Scorer | undefined => (SCORERS[name] ?? fail(`unknown scorer "${name}" (one of: ${Object.keys(SCORERS).join(', ')})`))();
+/** Only the model scorer scores without a reference (it listens for the target's phones). */
+const needsReference = (name = 'template') => name !== 'model';
 
 async function cmdScore(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { text: { type: 'string' }, lang: { type: 'string' }, tolerance: { type: 'string' }, against: { type: 'string', multiple: true }, scorer: { type: 'string' } } });
   const [attempt, reference] = positionals;
-  if (!attempt || !reference) fail(USAGE);
-  const result = await score(readWav(attempt!), { text: values.text, lang: values.lang, reference: readWav(reference!), competitors: (values.against ?? []).map(readWav) }, { ...(values.tolerance ? { tolerance: Number(values.tolerance) } : {}), scorer: scorerOf(values.scorer) });
+  const scorer = scorerOf(values.scorer);
+  if (!attempt || (!reference && needsReference(values.scorer))) fail(USAGE);
+  const result = await score(readWav(attempt!), { text: values.text, lang: values.lang, ...(reference ? { reference: readWav(reference) } : {}), competitors: (values.against ?? []).map(readWav) }, { ...(values.tolerance ? { tolerance: Number(values.tolerance) } : {}), scorer });
   console.log(JSON.stringify(result, null, 2));
 }
 
@@ -43,11 +47,12 @@ async function cmdEvaluate(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { tolerance: { type: 'string' }, json: { type: 'string' }, scorer: { type: 'string' } } });
   const [dir] = positionals;
   if (!dir) fail(USAGE);
+  const scorer = scorerOf(values.scorer); // an unknown scorer fails before the set is loaded
   const { meta, clips } = loadSet(dir!);
   console.error(`${meta.name}: ${clips.length} clips`);
   const report = await evaluate(clips, {
     tolerance: values.tolerance ? Number(values.tolerance) : undefined,
-    scorer: scorerOf(values.scorer),
+    scorer,
     onProgress: (d, n) => d % 50 === 0 && console.error(`  ${d}/${n}`),
   });
   if (values.json) writeFileSync(values.json, JSON.stringify({ set: meta, report }, null, 1));

@@ -5,4 +5,4 @@
 export { readWav, writeWav } from './wav';
 export { loadSet, saveSet, type SetClip, type SetFile } from './set';
 export { makeTtsSet, checkTtsRequirements, firstOfEachKey, parseVoiceList, pickSubstitute, seedOf, DEFAULT_TTS_LANGUAGES, DEFAULT_TTS_STYLES, type MakeTtsSetOptions, type TtsLanguage, type TtsWord } from './tts';
-export { folderCache, nodeOrt, loadPhoneModelNode, createModelScorerNode, createPosteriorgramScorerNode, defaultModelCacheDir } from './models';
+export { folderCache, nodeOrt, loadPhoneModelNode, createModelScorerNode, createPosteriorgramScorerNode, createAccentScorerNode, defaultModelCacheDir } from './models';
