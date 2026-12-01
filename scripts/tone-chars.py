@@ -6,7 +6,7 @@ Syllables in --exclude-text (the evaluation words, as pinyin) are left out, so t
 Writes JSON {"meta": {...how it was made...}, "chars": {base: {"1": char, ..., "4": char}}} to stdout.
 Nothing is listed by hand.
 
-usage (from the repo root): python scripts/tone-chars.py --exclude-text "$(npx tsx -e \"import('./src/node/tts.ts').then(m => console.log(m.DEFAULT_TTS_LANGUAGES.zh.words.map(w => w.text).join(' ')))\")" > scripts/tone-chars.json
+usage (from the repo root): python scripts/tone-chars.py --exclude-text "$(npx tsx scripts/eval-words.ts zh)" > scripts/tone-chars.json
 """
 import argparse
 import json

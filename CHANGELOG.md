@@ -6,6 +6,7 @@
 - Neutral tones are scored: against the reference's contour, or without one by duration and pitch step from the previous syllable.
 - `toneGate` / `toneGateSlack`: optionally let a confident tone mismatch cap the syllable (off by default; measured).
 - The model scorer's `detail.units[]` carries `tone`, `toneHeard`, `toneConfidence`.
+- The model scorer's last unit runs to the end of the speech (its span, contour and duration), not to its last phone spike. The heard tone is the expected one when it matches, else the learned classifier's guess.
 
 ## 0.6.0
 

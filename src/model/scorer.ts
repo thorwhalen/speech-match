@@ -152,10 +152,11 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
 
     // Attempt contours and durations per syllable, from the alignment's spans.
     const secs = spanFrames.map((f) => (f ? ([Math.max(0, Math.min(clip.duration, model.frameOffset + f[0] * model.frameSeconds - clip.pad)), Math.max(0, Math.min(clip.duration, model.frameOffset + f[1] * model.frameSeconds - clip.pad))] as [number, number]) : null));
-    const attContours = secs.map((sp) => (isZh && sp ? contour(clip.st, Math.floor(sp[0] / clip.hopS), Math.ceil(sp[1] / clip.hopS)) : null));
-    // The last syllable's span stops at its last phone spike; for duration it runs to the end of the speech.
+    // The last unit's span stops at its last phone spike: it runs on to the end of the speech (for its span, contour and duration).
     const lastSpanned = secs.map((sp, i) => (sp ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
-    const durs = secs.map((sp, i) => (sp ? (i === lastSpanned ? Math.max(sp[1], clip.speechEnd) : sp[1]) - sp[0] : null));
+    if (lastSpanned >= 0) secs[lastSpanned] = [secs[lastSpanned]![0], Math.max(secs[lastSpanned]![1], Math.min(clip.duration, clip.speechEnd))];
+    const attContours = secs.map((sp) => (isZh && sp ? contour(clip.st, Math.floor(sp[0] / clip.hopS), Math.ceil(sp[1] / clip.hopS)) : null));
+    const durs = secs.map((sp) => (sp ? sp[1] - sp[0] : null));
     const spanned = durs.filter((d): d is number => d !== null);
     const meanDur = spanned.reduce((a, v) => a + v, 0) / Math.max(1, spanned.length);
     const relDur = durs.map((d) => (d !== null && meanDur > 0 ? d / meanDur : undefined));
@@ -233,7 +234,7 @@ export interface Prepared {
   /** Semitone track (relative to the speaker's median) on a 10 ms grid over the unpadded clip. */
   st: Array<number | null>;
   hopS: number;
-  /** End of the speech (energy), seconds: where the last syllable ends (CTC stops it at its last phone spike). */
+  /** End of the speech (energy, no padding), seconds: where the last unit ends (CTC stops it at its last phone spike). */
   speechEnd: number;
 }
 
@@ -245,8 +246,8 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
   const logp = await model.logProbs(padded);
   const grid = gridFor(SR);
   const st = semitoneTrack(pitchTrack(x, SR, grid.hop, frameCount(x.length, grid)));
-  const act = activity(x, grid);
-  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, ((act.end + 1) * grid.hop + grid.win) / SR) : x.length / SR };
+  const act = activity(x, grid, { pad: 0 });
+  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR };
 }
 
 /**

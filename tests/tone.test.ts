@@ -90,11 +90,15 @@ describe('scoreTone', () => {
     const down = (tone: number) => scoreTone({ attempt: level, expected: 5, previous: prev(tone), relativeDuration: 0.6 }, { ...opts, tolerance: 0, method: 'contour' })!.score;
     expect(down(1)).toBeCloseTo(1, 9); // lower after tone 1: right
     expect(down(4)).toBeCloseTo(1, 9); // not higher after tone 4: right
-    expect(down(3)).toBeLessThan(0.75); // after a third tone it should go up
+    expect(down(3)).toBeLessThan(0.6); // after a third tone it should go up
+    // A small rise after a fourth tone is still "not higher" (level); after a first tone it is the wrong way.
+    const rise = (tone: number) => scoreTone({ attempt: [-3.2, -3.2, -3.2, -3.2, -3.2, -3.2], expected: 5, previous: prev(tone), relativeDuration: 0.6 }, { ...opts, tolerance: 0, method: 'contour' })!.score;
+    expect(rise(4)).toBeCloseTo(1, 9);
+    expect(rise(1)).toBeLessThan(0.8);
   });
 
   it('neutral tone without a reference: short and stepping the right way', () => {
-    const afterFourth = { contour: TONE_SHAPES[4]!, tone: 4 }; // ends low: a neutral after it should be lower still
+    const afterFourth = { contour: TONE_SHAPES[4]!, tone: 4 }; // ends low: a neutral after it should not be higher
     const good = scoreTone({ attempt: [-5, -5.2, -5.4, -5.5, -5.6, -5.7], expected: 5, previous: afterFourth, relativeDuration: 0.6 }, { ...opts, method: 'contour' })!;
     const bad = scoreTone({ attempt: [1, 1.5, 2, 2.5, 3, 3.5], expected: 5, previous: afterFourth, relativeDuration: 1.5 }, { ...opts, method: 'contour' })!;
     expect(good.heard).toBe(5);

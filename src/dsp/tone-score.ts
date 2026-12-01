@@ -6,7 +6,10 @@
  * one, the tone classifier's probability of the expected tone (`toneProbs`). Either way the heard tone is reported, and `confidence` says
  * how sure the classifier is (the scorers can let a confident mismatch weigh more).
  * Neutral tone (5): compared with the reference's contour when there is one; without a reference,
- * judged by being short and stepping the right way from the previous syllable (up after a third tone, down otherwise).
+ * judged by being short and stepping the right way from the previous syllable (up after a third tone,
+ * down after a first or second, not up after a fourth).
+ * The heard tone: the expected one when the comparison says they match (score >= 0.5), else the
+ * learned classifier's best guess (it names tones better than the textbook shapes do).
  */
 import { classifyTone, contourDistance, TONE_SHAPES } from './tone';
 import { sameToneProb, toneProbs, type ToneModel } from './tone-learned';
@@ -49,8 +52,12 @@ export function scoreTone(input: ToneScoreInput, opts: ToneScoreOptions): ToneSc
   const { attempt, reference, expected } = input;
   if (expected === 5 && !reference) return neutralWithoutReference(input, opts);
   const t = compare(input, opts);
-  // A neutral syllable that matches the reference was heard as neutral (the classifiers only know 1-4).
-  return t && expected === 5 && t.score >= 0.5 ? { ...t, heard: 5 } : t;
+  if (!t) return null;
+  // A syllable that matches was heard as expected (neutral included: the classifiers only know 1-4);
+  // otherwise report the learned classifier's guess.
+  if (t.score >= 0.5) return { ...t, heard: expected };
+  const p = toneProbs(attempt, opts.model);
+  return { ...t, heard: p.indexOf(Math.max(...p)) + 1 };
 }
 
 function compare({ attempt, reference, expected }: ToneScoreInput, opts: ToneScoreOptions): ToneScore | null {
