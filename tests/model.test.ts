@@ -213,6 +213,15 @@ describe('createModelScorer (fake model)', () => {
   });
 });
 
+describe('loadPhoneModel in Node', () => {
+  it('refuses the browser runtime before downloading anything', async () => {
+    const { loadPhoneModel } = await import('../src/model');
+    const fetchBytes = vi.fn();
+    await expect(loadPhoneModel(JA_HUBERT, { fetchBytes })).rejects.toThrow('speech-match/node');
+    expect(fetchBytes).not.toHaveBeenCalled();
+  });
+});
+
 describe('model byte sources', () => {
   afterEach(() => vi.unstubAllGlobals());
   const spec = { ...JA_HUBERT, bytes: 5 };

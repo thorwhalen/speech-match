@@ -1,6 +1,6 @@
 {
   "name": "speech-match",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Score a spoken word or syllable against a target, in the browser, with tunable tolerance: score(audio, target, {tolerance}) -> {score, per-unit detail}. Zero-download default (MFCC + DTW against a reference clip, cohort-normalised, plus Mandarin tone contours); the scorer is a pluggable argument.",
   "author": "Thor Whalen",
   "license": "MIT",
@@ -67,7 +67,8 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "smoke:browser": "node scripts/browser-smoke.mjs"
   },
   "peerDependencies": {
     "onnxruntime-node": ">=1.20.0",
@@ -83,8 +84,10 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "esbuild": "^0.27.7",
     "onnxruntime-node": "^1.31.1",
     "onnxruntime-web": "^1.31.1",
+    "playwright-core": "^1.65.1",
     "tsup": "^8.5.0",
     "typescript": "~5.8.2",
     "vitest": "^3.2.4"

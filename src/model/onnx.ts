@@ -1,7 +1,7 @@
 /**
  * `loadPhoneModel(spec)`: fetch an ONNX phone recogniser (through a cache), open it with
  * onnxruntime, and wrap it as a `PhoneModel`. The runtime and the byte source are arguments:
- * by default onnxruntime-web (an optional peer dependency) and the browser's Cache API, so the
+ * by default onnxruntime-web's CPU-only build (an optional peer dependency) and the browser's Cache API, so the
  * 60-70 MB download happens once per browser; Node passes onnxruntime-node and a folder cache
  * (`speech-match/node`).
  */
@@ -10,7 +10,7 @@ import { modelUrl } from './specs';
 import type { FetchBytes, ModelSpec, OrtLike, PhoneModel } from './types';
 
 export interface LoadOptions {
-  /** onnxruntime module; default `import('onnxruntime-web')`. */
+  /** onnxruntime module; default `import('onnxruntime-web/wasm')` (the CPU-only build). */
   ort?: OrtLike | (() => Promise<OrtLike>);
   /** Where the bytes come from; default `cachedFetch()` (Cache API when present, else plain fetch). */
   fetchBytes?: FetchBytes;
@@ -22,6 +22,9 @@ export interface LoadOptions {
 }
 
 const CACHE_NAME = 'speech-match-models';
+
+/** Node (not a browser, and not a web worker): checked before anything is downloaded. */
+const isNode = () => typeof (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node === 'string' && typeof (globalThis as { window?: unknown }).window === 'undefined' && typeof (globalThis as { importScripts?: unknown }).importScripts === 'undefined';
 
 /** Reads a response body, reporting progress. */
 async function readBody(res: Response, total: number, onProgress?: (l: number, t: number) => void): Promise<Uint8Array> {
@@ -75,7 +78,10 @@ function logSoftmaxRows(data: Float32Array, frames: number, v: number, alreadyLo
 }
 
 export async function loadPhoneModel(spec: ModelSpec, opts: LoadOptions = {}): Promise<PhoneModel> {
-  const ortArg = opts.ort ?? (() => import('onnxruntime-web') as unknown as Promise<OrtLike>);
+  // The CPU-only build: its WebAssembly is 14.8 MB where the default build's (WebGPU-capable) is 29.5 MB,
+  // and the scorers only run on the CPU. Pass `ort` for another build (e.g. WebGPU).
+  if (!opts.ort && isNode()) throw new Error(`${spec.name}: the default runtime is onnxruntime-web's browser build, which cannot run in Node; use speech-match/node (loadPhoneModelNode, createModelScorerNode) or pass \`ort\``);
+  const ortArg = opts.ort ?? (() => import('onnxruntime-web/wasm') as unknown as Promise<OrtLike>);
   const ort = typeof ortArg === 'function' ? await ortArg() : ortArg;
   const fetchBytes = opts.fetchBytes ?? cachedFetch();
   const bytes = await fetchBytes(modelUrl(spec, opts.host), { spec, onProgress: opts.onProgress });
