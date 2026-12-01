@@ -49,9 +49,12 @@ export function yin(x: ArrayLike<number>, sampleRate: number, opts: YinOptions =
     }
   }
   if (tau < 0) {
-    let best = tauMin;
-    for (let t = tauMin + 1; t <= tauMax; t++) if (dp[t]! < dp[best]!) best = t;
-    return { f0: null, clarity: Math.max(0, 1 - dp[best]!), rms };
+    // No dip under the threshold: report the clarity of the deepest INTERIOR local minimum. The lowest d'
+    // can sit at the edge of the range (a period longer than tauMax, as 60 Hz hum below minHz), which is
+    // no evidence of a period inside it: no interior minimum, clarity 0.
+    let best = -1;
+    for (let t = tauMin + 1; t < tauMax; t++) if (dp[t]! < dp[t - 1]! && dp[t]! <= dp[t + 1]! && (best < 0 || dp[t]! < dp[best]!)) best = t;
+    return { f0: null, clarity: best < 0 ? 0 : Math.max(0, 1 - dp[best]!), rms };
   }
   const clarity = Math.max(0, Math.min(1, 1 - dp[tau]!));
   let refined = tau;

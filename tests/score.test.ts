@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createTemplateScorer, DEFAULT_TOLERANCE, score, TEMPLATE_DEFAULTS } from '../src';
 import { classifyTone, contour, semitoneTrack } from '../src/dsp/tone';
 import { pitchTrack } from '../src/dsp/yin';
+import { seededRandom } from '../src/eval/degrade';
 import { synth } from './synth';
 
 const A = { from: [700, 1200], to: [700, 1200], f0: [140, 140] } as const;
@@ -30,6 +31,31 @@ describe('score', () => {
     expect((await score(silence, { reference: mk(A) })).score).toBe(0);
     await expect(score(mk(A), { reference: mk(A) }, { tolerance: 2 })).rejects.toThrow(/tolerance/);
     await expect(score(mk(A), {})).rejects.toThrow(/reference/);
+  });
+  it('noise with energy but no voice scores 0 (no voice heard), unless the target may be voiceless', async () => {
+    const rnd = seededRandom(5);
+    const noise = { samples: Float32Array.from({ length: 16000 }, () => (rnd() - 0.5) * 0.4), sampleRate: 16000 };
+    const target = { reference: mk(A), competitors: [mk(B)] };
+    const r = await score(noise, { ...target, text: 'カ', lang: 'ja' });
+    expect([r.score, r.pass, r.detail.why]).toEqual([0, false, 'no voice heard']);
+    // ス said alone may be fully devoiced: no voice is no reason to reject it.
+    expect((await score(noise, { ...target, text: 'ス', lang: 'ja' })).detail.why).not.toBe('no voice heard');
+    // A voice passes the gate.
+    expect((await score(mk(A), { ...target, text: 'カ', lang: 'ja' })).detail.why).toBeUndefined();
+    // A word all of whose morae may be devoiced is exempt too.
+    expect((await score(noise, { ...target, text: 'ふく', lang: 'ja' })).detail.why).not.toBe('no voice heard');
+    // A click far from a short voiced word does not dilute the voicing (only sounding frames count): over the
+    // whole span from the click, the voiced share would be about 0.07, under the floor.
+    const v = synth({ from: [700, 1200], to: [700, 1200], f0: [140, 140], seconds: 0.2 }).samples;
+    const clicked = new Float32Array(v.length + 44000);
+    for (let i = 0; i < 80; i++) clicked[800 + i] = i % 2 ? 0.9 : -0.9;
+    clicked.set(v, 44000);
+    expect((await score({ samples: clicked, sampleRate: 16000 }, { ...target, text: 'カ', lang: 'ja' })).detail.why).not.toBe('no voice heard');
+    // A word with a mora that cannot devoice (と) is not exempt.
+    expect((await score(noise, { ...target, text: 'ひと', lang: 'ja' })).detail.why).toBe('no voice heard');
+    // Mains hum (60 Hz, below the 70 Hz floor) has no period in range: no voice.
+    const hum = { samples: Float32Array.from({ length: 16000 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 60 * i) / 16000) + 0.1 * Math.sin((2 * Math.PI * 120 * i) / 16000)), sampleRate: 16000 };
+    expect((await score(hum, { ...target, text: 'カ', lang: 'ja' })).detail.why).toBe('no voice heard');
   });
   it('accepts an injected scorer', async () => {
     const r = await score(mk(A), {}, { scorer: () => ({ score: 0.42, pass: false, units: [], detail: {} }) });
