@@ -119,7 +119,7 @@ const table = await buildNativeTable(teacherClips.map((c) => ({ audio: c.audio, 
 const accent = createAccentScorer({ models: { zh: model }, native: { [ZIPA_SMALL.name]: table } });
 ```
 
-On the evaluation set, right words score 0.84 on average with 2% of phones flagged; the score separates right words from near misses at ROC area 0.84 (Mandarin 0.87), the lowest-scoring unit is the wrong one in 89% of near misses, and a phone of the wrong unit is flagged in 78%. It is a phone-level judgement from a model trained on native speech, not a rating of accent by people: checking it against people's ratings of learners is still to do.
+On the evaluation set, right words score 0.86 on average with 1% of phones flagged; the score separates right words from near misses at ROC area 0.85 (Mandarin 0.88), the lowest-scoring unit is the wrong one in 90% of near misses, and a phone of the wrong unit is flagged in 78%. The native statistics come from the same synthetic voices as that set (other words), so these are best cases. It is a phone-level judgement from a model trained on native speech, not a rating of accent by people: checking it against people's ratings of learners is still to do.
 
 ## CLI
 

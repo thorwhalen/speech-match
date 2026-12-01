@@ -11,8 +11,10 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { seededRandom } from '../src/eval/degrade';
+import { seedOf } from '../src/node/tts';
 import { japanesePhones } from '../src/model/phones';
 
+const VOWEL_START = new Set(['a', 'i', 'u', 'e', 'o']);
 const RATES: Record<string, string[]> = { normal: [], slow: ['-r', '120'], fast: ['-r', '230'] };
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { words: { type: 'string', default: '240' } } });
 const out = positionals[0];
@@ -32,7 +34,8 @@ const words = Array.from({ length: Number(values.words) }, (_, i) => {
   // Now and then a length mora, so ン ッ ー get native statistics too.
   const extra = rnd();
   if (extra < 0.15) w += 'ん';
-  else if (extra < 0.25) w = w.slice(0, 1) + 'っ' + w.slice(1);
+  // ッ only before a mora that starts with a consonant (a geminate needs one to double).
+  else if (extra < 0.25 && !VOWEL_START.has(japanesePhones([w.slice(1, 2)])[0]![0]!.alts[0]!)) w = w.slice(0, 1) + 'っ' + w.slice(1);
   else if (extra < 0.35) w = w.slice(0, 1) + 'ー' + w.slice(1);
   return { id: `w${i}`, text: w };
 });
@@ -41,7 +44,8 @@ for (const [rate, args] of Object.entries(RATES)) {
   const dir = join(out, 'ja', `kyoko-${rate}`);
   mkdirSync(dir, { recursive: true });
   for (const w of words) {
-    const file = join(dir, `${w.id}.wav`);
+    // Named by what is said, so a changed word list never reuses old audio under new labels.
+    const file = join(dir, `${w.id}-${seedOf(w.text).toString(16)}.wav`);
     if (!existsSync(file)) execFileSync('say', ['-v', 'Kyoko', ...args, '--file-format=WAVE', '--data-format=LEI16@16000', '-o', file, w.text]);
     clips.push({ file: file.slice(out.length + 1), voice: 'Kyoko', rate, lang: 'ja', text: w.text });
   }

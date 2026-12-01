@@ -13,10 +13,12 @@ describe('nativePercentile and deciles', () => {
     expect(nativePercentile(-5.5, stats)).toBeCloseTo(0.45, 9);
     expect(nativePercentile(-11, stats)).toBe(0);
   });
-  it('a value tied with many deciles counts as at the top of them', () => {
+  it('tied deciles are one knot at their mid-rank: no cliff just below the tie', () => {
     const peaked = { n: 11, quantiles: [-6, -2, -1, 0, 0, 0, 0, 0, 0, 0, 0] };
-    expect(nativePercentile(0, peaked)).toBe(1);
+    expect(nativePercentile(0, peaked)).toBeCloseTo(0.65, 9); // deciles 3..10 tied: mid-rank 6.5 / 10
+    expect(nativePercentile(-1e-4, peaked)).toBeGreaterThan(0.64);
     expect(nativePercentile(-1.5, peaked)).toBeCloseTo(0.15, 9);
+    expect(Math.min(1, 2 * nativePercentile(0, peaked))).toBe(1); // a phone as good as most natives scores 1
   });
 });
 
@@ -33,7 +35,7 @@ describe('createAccentScorer (fake model)', () => {
     expect(r.units.map((u) => u.label)).toEqual(['メ', 'ロ', 'ン']);
     expect(r.score).toBe(1);
     expect(r.phones.some((p) => p.deviates)).toBe(false);
-    expect(r.detail.native).toBe('fake-accent'); // the model's id before '@'
+    expect(r.detail.native).toBe('given'); // the table passed for this model (keyed by its id before '@')
   });
 
   it('flags the phone that is off, in the unit it belongs to', async () => {
@@ -45,6 +47,26 @@ describe('createAccentScorer (fake model)', () => {
     expect(r.score).toBeLessThan(1);
   });
 
+  it('a devoiced vowel left out counts as native', async () => {
+    const r = (await accent(clip('s'), { text: 'ス', lang: 'ja' }))!;
+    const u = r.phones.find((p) => p.phone === 'u')!;
+    expect(u.span).toBeUndefined();
+    expect([u.percentile, u.deviates]).toEqual([1, false]);
+  });
+
+  it('Mandarin syllables get a tone entry', async () => {
+    const zh = fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-accent-zh@0');
+    const a = createAccentScorer({ models: { zh }, native: { 'fake-accent-zh': { ...nativeStats, 'tone *': { n: 100, quantiles: [-9, -4, -3, -2, -1.5, -1, -0.8, -0.5, -0.3, -0.1, 0] } } } });
+    const r = (await a(clip('▁ n i x ɑ ʊ'), { text: 'nǐ hǎo', lang: 'zh' }))!;
+    expect(r.phones.filter((p) => p.phone.startsWith('tone')).map((p) => [p.phone, p.unit])).toEqual([['tone 2', 0], ['tone 3', 1]]); // 3-3 sandhi
+    expect(r.phones.every((p) => Number.isFinite(p.percentile))).toBe(true);
+  });
+
+  it('with no statistics for the model, there is nothing to place the phones among: null', async () => {
+    const a = createAccentScorer({ models: { ja: model }, native: { 'some-other-model': nativeStats } });
+    expect(await a(clip('m e r o N'), melon)).toBeNull();
+  });
+
   it('returns null when the language or a phone cannot be scored', async () => {
     expect(await accent(clip('r e'), { text: 'レヴュー', lang: 'ja' })).toBeNull();
     expect(await accent(clip('n i'), { text: 'nǐ', lang: 'zh' })).toBeNull();
@@ -52,17 +74,23 @@ describe('createAccentScorer (fake model)', () => {
 });
 
 describe('buildNativeTable', () => {
-  it('measures per-phone and pooled statistics from renditions, falling back to a base table for rare phones', async () => {
-    const model = fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-native@0');
-    const renditions = Array.from({ length: 4 }, () => ({ audio: clip('▁ n i x ɑ ʊ'), target: { text: 'nǐ hǎo', lang: 'zh' } }));
-    const base = { x: { n: 999, quantiles: new Array(11).fill(-1) } };
+  const model = fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-native@0');
+  const renditions = Array.from({ length: 4 }, () => ({ audio: clip('▁ n i x ɑ ʊ'), target: { text: 'nǐ hǎo', lang: 'zh' } }));
+  const base = { x: { n: 999, quantiles: new Array(11).fill(-1) }, '*': { n: 999, quantiles: new Array(11).fill(-2) }, 'tone *': { n: 999, quantiles: new Array(11).fill(-3) } };
+
+  it('enough renditions: own phones, own pools, nothing from the base (one speaker per table)', async () => {
     const t = await buildNativeTable(renditions, model, { minSamples: 3, base });
     expect(t.n!.n).toBe(4);
-    expect(t['*']!.n).toBe(4 * 5);
-    expect(t.x!.n).toBe(4); // enough samples: its own statistics replace the base
-    const strict = await buildNativeTable(renditions, model, { minSamples: 10, base });
-    expect(strict.x).toBe(base.x); // too few: the base stays
-    expect(strict.n).toBeUndefined();
-    expect(strict['*']!.n).toBe(20); // pooled kept, since the base has none
+    expect(t['*']!.n).toBe(20); // 4 x 5 phones
+    expect(t['tone *']!.n).toBe(8); // 4 x 2 syllables
+    expect(t.x!.n).toBe(4); // its own, not the base's
+  });
+
+  it('too few to pool: the base stands in for that group', async () => {
+    const t = await buildNativeTable(renditions, model, { minSamples: 25, base });
+    expect(t['*']).toBe(base['*']);
+    expect(t.x).toBe(base.x);
+    expect(t.n).toBeUndefined();
+    expect(t['tone *']).toBe(base['tone *']); // 8 tone samples < 25
   });
 });

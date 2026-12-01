@@ -62,24 +62,35 @@ export interface AccentOptions {
   /** Phone model per language (`*` for any other). Default: Japanese HuBERT for `ja`, ZIPA for `zh`. */
   models?: Record<string, ModelSource>;
   load?: LoadOptions;
-  /** Native statistics; default the shipped ones. Keyed by the model's `ModelSpec.name` (its id before `@`). */
+  /** Native statistics per model, keyed by `ModelSpec.name` (the model's id before `@`); a model missing here uses the shipped `NATIVE_GOP`. */
   native?: NativeTable;
   /** A phone below this native percentile is flagged as deviating. Default 0.05. */
   deviateBelow?: number;
 }
 
-/** Native percentile of `gop` from a phone's deciles, by linear interpolation (ties count as at or above). */
+/**
+ * Native percentile of `gop` from a phone's deciles. Equal deciles (most natives score exactly 0)
+ * form one knot at their mid-rank, and the percentile is interpolated between knots, so there is no
+ * cliff just below a tied value: 0 below the lowest decile, 1 above the highest.
+ */
 export function nativePercentile(gop: number, stats: NativePhoneStats): number {
   const q = stats.quantiles;
-  if (gop >= q[q.length - 1]!) return 1;
-  if (gop < q[0]!) return 0;
-  // The highest decile at or below gop, then interpolate to the next.
-  let k = 0;
-  while (k < q.length - 1 && q[k + 1]! <= gop) k++;
-  const lo = q[k]!;
-  const hi = q[k + 1]!;
-  const frac = hi > lo ? (gop - lo) / (hi - lo) : 0;
-  return (k + frac) / (q.length - 1);
+  const last = q.length - 1;
+  const knots: Array<[number, number]> = [];
+  for (let k = 0; k <= last; ) {
+    let e = k;
+    while (e < last && q[e + 1] === q[k]) e++;
+    knots.push([q[k]!, (k + e) / 2 / last]);
+    k = e + 1;
+  }
+  if (gop > knots[knots.length - 1]![0]) return 1;
+  if (gop < knots[0]![0]) return 0;
+  let i = 0;
+  while (i < knots.length - 1 && knots[i + 1]![0] <= gop) i++;
+  const [x0, p0] = knots[i]!;
+  const next = knots[i + 1];
+  if (!next || gop === x0) return p0;
+  return p0 + ((gop - x0) / (next[0] - x0)) * (next[1] - p0);
 }
 
 /** Per slot: the phone's goodness (best path with it, minus with an optional wildcard in its place), and the best alignment. */
@@ -96,8 +107,75 @@ export function deciles(xs: readonly number[]): number[] {
   return Array.from({ length: 11 }, (_, k) => s[Math.round((k / 10) * (s.length - 1))]!);
 }
 
+/** One rendition measured against a target: each expected phone's goodness and where it is, and (Mandarin) each syllable's tone value. */
+interface Measured {
+  phones: Array<{ unit: number; phone: string; optional: boolean; gop: number; frames: [number, number] | null; span: [number, number] | null }>;
+  tones: Array<{ unit: number; tone: number; value: number; heard: number; span: [number, number] }>;
+  units: ReturnType<typeof unitsOf>;
+  logp: Float32Array[];
+}
+
+async function measure(audio: Audio, target: Target, model: PhoneModel): Promise<Measured | null> {
+  const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
+  const phones = unitPhones(target, lang);
+  const flat = phones && toSlots(phones, model);
+  if (!phones || !flat) return null;
+  const clip = await prepare(audio, model);
+  const { gops, spans, best } = phoneGops(clip.logp, flat.slots, model.blank);
+  if (!Number.isFinite(best)) return null;
+  const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
+  const out: Measured['phones'] = [];
+  const nextInUnit = new Map<number, number>();
+  flat.slots.forEach((_, i) => {
+    const u = flat.unitOf[i]!;
+    if (u < 0) return; // a word-boundary slot, not a phone
+    const j = nextInUnit.get(u) ?? 0;
+    nextInUnit.set(u, j + 1);
+    const p = phones[u]![j]!;
+    const sp = spans[i] ?? null;
+    out.push({ unit: u, phone: p.alts[0]!, optional: !!p.optional, gop: gops[i]!, frames: sp, span: sp ? [at(sp[0]), at(sp[1])] : null });
+  });
+  const units = unitsOf(target);
+  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp };
+}
+
+/** Where each unit is (seconds): from its first phone to the next unit's first phone, the last one to the end of the speech. */
+function unitSpans(phones: Measured['phones'], n: number, speechEnd: number): Array<[number, number] | null> {
+  const starts = Array.from({ length: n }, (_, u) => Math.min(...phones.filter((p) => p.unit === u && p.span).map((p) => p.span![0])));
+  const ends = Array.from({ length: n }, (_, u) => Math.max(...phones.filter((p) => p.unit === u && p.span).map((p) => p.span![1])));
+  return starts.map((a, u) => {
+    if (!Number.isFinite(a)) return null;
+    const next = starts.slice(u + 1).find(Number.isFinite);
+    return [a, next ?? Math.max(ends[u]!, speechEnd)];
+  });
+}
+
+/** The value native statistics are kept for, per syllable: log P(expected tone) from the learned classifier, or null without a contour. */
+export function toneValue(c: number[] | null, tone: number): number | null {
+  return c && tone >= 1 && tone <= 4 ? Math.log(Math.max(1e-6, toneProbs(c)[tone - 1]!)) : null;
+}
+
+function measureTones(target: Target, n: number, phones: Measured['phones'], clip: { st: Array<number | null>; hopS: number; speechEnd: number }): Measured['tones'] {
+  const syls = parsePinyin(target.text ?? '');
+  if (syls.length !== n) return [];
+  const spans = unitSpans(phones, n, clip.speechEnd);
+  const out: Measured['tones'] = [];
+  spokenTones(syls, target.hanzi).forEach((t, u) => {
+    const sp = spans[u];
+    const c = sp ? contour(clip.st, Math.floor(sp[0] / clip.hopS), Math.ceil(sp[1] / clip.hopS)) : null;
+    const v = toneValue(c, t);
+    if (v === null) return;
+    const p = toneProbs(c!);
+    out.push({ unit: u, tone: t, value: v, heard: p.indexOf(Math.max(...p)) + 1, span: sp! });
+  });
+  return out;
+}
+
+/** A skipped optional phone (a devoiced vowel left out) is as native as it gets; it is not a native sample either. */
+const skipped = (p: Measured['phones'][number]) => p.frames === null && p.optional;
+
 export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, target: Target) => Promise<AccentResult | null> {
-  const { models: given, load, native = NATIVE_GOP, deviateBelow = 0.05 } = opts;
+  const { models: given, load, native = {}, deviateBelow = 0.05 } = opts;
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
@@ -114,88 +192,39 @@ export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, tar
 
   return async (audio, target) => {
     const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
-    const phones = unitPhones(target, lang);
-    const modelP = phones ? modelFor(lang) : null;
-    if (!phones || !modelP) return null;
+    if (!unitPhones(target, lang)) return null;
+    const modelP = modelFor(lang);
+    if (!modelP) return null;
     const model = await modelP;
-    const flat = toSlots(phones, model);
-    if (!flat) return null;
-    const table = native[model.id.split('@')[0]!] ?? {};
-    const clip = await prepare(audio, model);
-    const { gops, spans, best } = phoneGops(clip.logp, flat.slots, model.blank);
-    if (!Number.isFinite(best)) return null;
-    const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
-    const specs = unitsOf(target);
-    const all: PhoneAccent[] = [];
-    const nextInUnit = new Map<number, number>();
-    flat.slots.forEach((_, i) => {
-      const u = flat.unitOf[i]!;
-      if (u < 0) return; // a word-boundary slot, not a phone
-      const j = nextInUnit.get(u) ?? 0;
-      nextInUnit.set(u, j + 1);
-      const p = phones[u]![j]!;
-      const phone = p.alts[0]!;
-      const stats = table[phone] ?? table['*'];
-      const gop = gops[i]!;
-      const sp = spans[i];
-      // A phone allowed to vanish (a devoiced vowel) that the path skipped is as native as it gets.
-      const percentile = sp === null && p.optional ? 1 : stats ? nativePercentile(gop, stats) : NaN;
-      all.push({
-        unit: u,
-        phone,
-        heard: sp ? greedyDecode(clip.logp.slice(sp[0], sp[1]), model.blank).map((t) => model.vocab[t]).join(' ') : '',
-        gop,
-        percentile,
-        score: Number.isFinite(percentile) ? Math.min(1, 2 * percentile) : NaN,
-        deviates: Number.isFinite(percentile) && percentile < deviateBelow,
-        ...(sp ? { span: [at(sp[0]), at(sp[1])] as [number, number] } : {}),
-      });
-    });
-    if (lang === 'zh') all.push(...toneAccents(target, specs.length, all, clip, table, deviateBelow));
+    // Your table for this model, else the shipped one; no statistics at all: nothing to place the phones among.
+    const name = model.id.split('@')[0]!;
+    const table = native[name] ?? NATIVE_GOP[name];
+    if (!table || !(table['*'] || Object.keys(table).length)) return null;
+    const m = await measure(audio, target, model);
+    if (!m) return null;
+    const place = (key: string, pooled: string, value: number) => {
+      const stats = table[key] ?? table[pooled];
+      const percentile = stats && Number.isFinite(value) ? nativePercentile(value, stats) : NaN;
+      return { percentile, score: Number.isFinite(percentile) ? Math.min(1, 2 * percentile) : NaN, deviates: Number.isFinite(percentile) && percentile < deviateBelow };
+    };
+    const all: PhoneAccent[] = m.phones.map((p) => ({
+      unit: p.unit,
+      phone: p.phone,
+      heard: p.frames ? greedyDecode(m.logp.slice(p.frames[0], p.frames[1]), model.blank).map((t) => model.vocab[t]).join(' ') : '',
+      gop: p.gop,
+      ...(skipped(p) ? { percentile: 1, score: 1, deviates: false } : place(p.phone, '*', p.gop)),
+      ...(p.span ? { span: p.span } : {}),
+    }));
+    for (const t of m.tones) all.push({ unit: t.unit, phone: `tone ${t.tone}`, heard: `tone ${t.heard}`, gop: t.value, ...place(`tone ${t.tone}`, 'tone *', t.value), span: t.span });
     const scored = all.filter((p) => Number.isFinite(p.score));
     const mean = (xs: PhoneAccent[]) => (xs.length ? xs.reduce((s, p) => s + p.score, 0) / xs.length : NaN);
     return {
       score: mean(scored),
-      units: specs.map((s, u) => ({ label: s.label, score: mean(scored.filter((p) => p.unit === u)), phones: all.filter((p) => p.unit === u) })),
+      units: m.units.map((s, u) => ({ label: s.label, score: mean(scored.filter((p) => p.unit === u)), phones: all.filter((p) => p.unit === u) })),
       phones: all,
-      detail: { scorer: `accent:${model.id}`, native: Object.keys(table).length ? model.id.split('@')[0] : 'none', deviating: all.filter((p) => p.deviates).map((p) => p.phone) },
+      detail: { scorer: `accent:${model.id}`, native: native[name] ? 'given' : 'shipped', deviating: all.filter((p) => p.deviates).map((p) => p.phone) },
     };
   };
-}
-
-/** Where each unit is (seconds): from its first phone to the next unit's first phone, the last one to the end of the speech. */
-function unitSpans(phones: PhoneAccent[], n: number, speechEnd: number): Array<[number, number] | null> {
-  const starts = Array.from({ length: n }, (_, u) => Math.min(...phones.filter((p) => p.unit === u && p.span).map((p) => p.span![0])));
-  const ends = Array.from({ length: n }, (_, u) => Math.max(...phones.filter((p) => p.unit === u && p.span).map((p) => p.span![1])));
-  return starts.map((a, u) => {
-    if (!Number.isFinite(a)) return null;
-    const next = starts.slice(u + 1).find(Number.isFinite);
-    return [a, next ?? Math.max(ends[u]!, speechEnd)];
-  });
-}
-
-/** The value native statistics are kept for, per syllable: log P(expected tone) from the learned classifier, or null without a contour. */
-export function toneValue(c: number[] | null, tone: number): number | null {
-  return c && tone >= 1 && tone <= 4 ? Math.log(Math.max(1e-6, toneProbs(c)[tone - 1]!)) : null;
-}
-
-function toneAccents(target: Target, n: number, phones: PhoneAccent[], clip: { st: Array<number | null>; hopS: number; speechEnd: number }, table: Record<string, NativePhoneStats>, deviateBelow: number): PhoneAccent[] {
-  const syls = parsePinyin(target.text ?? '');
-  if (syls.length !== n) return [];
-  const tones = spokenTones(syls, target.hanzi);
-  const spans = unitSpans(phones, n, clip.speechEnd);
-  const out: PhoneAccent[] = [];
-  tones.forEach((t, u) => {
-    const sp = spans[u];
-    const c = sp ? contour(clip.st, Math.floor(sp[0] / clip.hopS), Math.ceil(sp[1] / clip.hopS)) : null;
-    const v = toneValue(c, t);
-    if (v === null) return;
-    const stats = table[`tone ${t}`] ?? table['tone *'];
-    const percentile = stats ? nativePercentile(v, stats) : NaN;
-    const p = toneProbs(c!);
-    out.push({ unit: u, phone: `tone ${t}`, heard: `tone ${p.indexOf(Math.max(...p)) + 1}`, gop: v, percentile, score: Number.isFinite(percentile) ? Math.min(1, 2 * percentile) : NaN, deviates: Number.isFinite(percentile) && percentile < deviateBelow, span: sp! });
-  });
-  return out;
 }
 
 /**
@@ -203,44 +232,36 @@ function toneAccents(target: Target, n: number, phones: PhoneAccent[], clip: { s
  * for Mandarin per syllable its tone value, keyed as in a `NativeTable`.
  */
 export async function nativeSamples(audio: Audio, target: Target, model: PhoneModel): Promise<Array<[string, number]>> {
-  const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
-  const phones = unitPhones(target, lang);
-  const flat = phones && toSlots(phones, model);
-  if (!phones || !flat) return [];
-  const clip = await prepare(audio, model);
-  const { gops, spans, best } = phoneGops(clip.logp, flat.slots, model.blank);
-  if (!Number.isFinite(best)) return [];
-  const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
-  const out: Array<[string, number]> = [];
-  const accents: PhoneAccent[] = [];
-  const nextInUnit = new Map<number, number>();
-  flat.slots.forEach((_, i) => {
-    const u = flat.unitOf[i]!;
-    if (u < 0) return;
-    const j = nextInUnit.get(u) ?? 0;
-    nextInUnit.set(u, j + 1);
-    const p = phones[u]![j]!;
-    const sp = spans[i];
-    if (sp) accents.push({ unit: u, phone: p.alts[0]!, heard: '', gop: gops[i]!, percentile: NaN, score: NaN, deviates: false, span: [at(sp[0]), at(sp[1])] });
-    if (Number.isFinite(gops[i]!) && !(sp === null && p.optional)) out.push([p.alts[0]!, gops[i]!]);
-  });
-  if (lang === 'zh') for (const t of toneAccents(target, unitsOf(target).length, accents, clip, {}, 0)) out.push([t.phone, t.gop]);
-  return out;
+  const m = await measure(audio, target, model);
+  if (!m) return [];
+  return [...m.phones.filter((p) => !skipped(p) && Number.isFinite(p.gop)).map((p): [string, number] => [p.phone, p.gop]), ...m.tones.map((t): [string, number] => [`tone ${t.tone}`, t.value])];
 }
 
 export interface BuildNativeOptions {
-  /** A phone (or tone) needs this many samples to get its own statistics; fewer fall back to `base`, then to the pooled ones. Default 20. */
+  /** A phone (or tone) needs this many samples for its own statistics. Default 20. */
   minSamples?: number;
-  /** Statistics to fall back on for phones with too few samples (e.g. the shipped `NATIVE_GOP[model]`). */
+  /** Statistics to fall back on (e.g. the shipped `NATIVE_GOP[model]`) when your renditions are too few to pool. */
   base?: Record<string, NativePhoneStats>;
 }
 
-/** Native statistics for one model from native renditions (e.g. a teacher's recordings): per phone and tone, and pooled (`*`, `tone *`). */
+/**
+ * Native statistics for one model from native renditions (e.g. a teacher's recordings). Phones and
+ * tones with `minSamples` samples get their own deciles; the others are judged against your pooled
+ * ones (`*`, `tone *`: the same speaker, all phones), so a table never mixes two speakers. Only when
+ * a pool itself has fewer than `minSamples` does `base` stand in for that group (its phones and pool).
+ */
 export async function buildNativeTable(renditions: ReadonlyArray<{ audio: Audio; target: Target }>, model: PhoneModel, { minSamples = 20, base = {} }: BuildNativeOptions = {}): Promise<Record<string, NativePhoneStats>> {
   const by = new Map<string, number[]>();
   const add = (k: string, v: number) => by.set(k, [...(by.get(k) ?? []), v]);
   for (const r of renditions) for (const [k, v] of await nativeSamples(r.audio, r.target, model)) (add(k, v), add(k.startsWith('tone') ? 'tone *' : '*', v));
-  const out: Record<string, NativePhoneStats> = { ...base };
-  for (const [k, xs] of by) if (xs.length >= minSamples || (!base[k] && (k === '*' || k === 'tone *'))) out[k] = { n: xs.length, quantiles: deciles(xs) };
+  const out: Record<string, NativePhoneStats> = {};
+  for (const [pool, isTone] of [['*', false], ['tone *', true]] as const) {
+    const own = by.get(pool) ?? [];
+    const inGroup = (k: string) => k.startsWith('tone') === isTone;
+    if (own.length >= minSamples) {
+      out[pool] = { n: own.length, quantiles: deciles(own) };
+      for (const [k, xs] of by) if (k !== pool && inGroup(k) && xs.length >= minSamples) out[k] = { n: xs.length, quantiles: deciles(xs) };
+    } else for (const [k, st] of Object.entries(base)) if (inGroup(k)) out[k] = st;
+  }
   return out;
 }

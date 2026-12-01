@@ -2,7 +2,7 @@
 
 ## 0.8.0
 
-- Accent scoring in `speech-match/model`: `createAccentScorer()` returns per-phone goodness of pronunciation placed among native renditions (native percentile, `deviates` below the 5th), per-unit and utterance scores, and for Mandarin a tone entry per syllable. Native statistics ship per model (`NATIVE_GOP`, from synthetic voices; `scripts/` rebuilds them); `buildNativeTable()` measures them from your own native recordings (recommended: a teacher's), `nativeSamples()` gives one rendition's values.
+- Accent scoring in `speech-match/model`: `createAccentScorer()` returns per-phone goodness of pronunciation placed among native renditions (native percentile, `deviates` below the 5th), per-unit and utterance scores, and for Mandarin a tone entry per syllable. Native statistics ship per model (`NATIVE_GOP`, from synthetic voices; `scripts/` rebuilds them); `buildNativeTable()` measures them from your own native recordings (recommended: a teacher's; one speaker per table, the base only where your renditions are too few to pool), `nativeSamples()` gives one rendition's values. Passing `native` for one model leaves the shipped statistics in place for the others.
 
 ## 0.7.0
 
