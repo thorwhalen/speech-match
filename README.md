@@ -95,7 +95,7 @@ On this set the default has an advantage it will not have with learners: most at
 - **Browsers:** Chromium, WebKit (Safari's engine) and Firefox all load the model, score, and reuse the cached model on reload. In a private window WebKit keeps the Cache API only in memory, so there the model downloads on every visit. In Node the browser default refuses to load before downloading anything: use `speech-match/node`.
 - **Progress:** `load: { onProgress(loaded, total) }` reports the model download, for a progress bar on first use.
 
-`npm run smoke:browser` (dev, not in CI: it needs the model files from any `--scorer model` run in `~/.cache/speech-match/models`) bundles a page that imports `speech-match/model` as a consumer would, serves it and the cached model from localhost, and drives a headless browser (Playwright's, from its cache: `BROWSER=webkit|firefox`, `--isolated`, `EPHEMERAL=1` for a private-window profile): load the model, score a clip, reload, and check the model came from the Cache API.
+`npm run smoke:browser` (it needs the model files from any `--scorer model` run in `~/.cache/speech-match/models`, or `--fetch-models` to download them; the `browser-smoke` workflow runs it in CI weekly and on pull requests that touch the library; with no speech clip, as on Linux, or with `--no-verdict`, it runs every check but whether the right word passed) bundles a page that imports `speech-match/model` as a consumer would, serves it and the cached model from localhost, and drives a headless browser (Playwright's, from its cache: `BROWSER=webkit|firefox`, `--isolated`, `EPHEMERAL=1` for a private-window profile): load the model, score a clip, reload, and check the model came from the Cache API.
 
 ### Posteriorgram DTW
 
