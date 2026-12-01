@@ -1,8 +1,8 @@
 /**
- * Browser smoke test for `speech-match/model` (dev tooling, not run in CI: it needs the model files).
+ * Browser smoke test for `speech-match/model` (dev tooling; the `browser-smoke` workflow runs it in CI).
  * Bundles tests/browser/page.ts as a consumer's bundler would (esbuild, ESM, code splitting), serves
  * it from localhost with the model files from the Node model cache (`~/.cache/speech-match/models`,
- * filled by any `--scorer model` run) behind the same paths as the Hugging Face Hub, and drives
+ * filled by any `--scorer model` run, or by `--fetch-models`) behind the same paths as the Hugging Face Hub, and drives
  * headless Chromium: load the Japanese model, score a clip, reload and check the model now comes
  * from the browser's Cache API, for the package's default runtime (onnxruntime-web's CPU-only build)
  * and onnxruntime-web's full build; --isolated serves the page cross-origin isolated (threads). Prints a JSON
@@ -18,6 +18,7 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSyn
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import { chromium, firefox, webkit } from 'playwright-core';
@@ -28,14 +29,18 @@ const cacheDir = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), '
 
 // --fetch-models: download the Japanese model into the cache first when it is not there (CI; needs `npm run build`).
 if (values['fetch-models']) {
-  const { folderCache } = await import(join(root, 'dist/node/index.js'));
-  const { JA_HUBERT, modelUrl } = await import(join(root, 'dist/model/index.js'));
+  const dist = (p) => import(pathToFileURL(join(root, p)).href).catch(() => {
+    throw new Error(`--fetch-models needs the built package (${p}): run \`npm run build\` first`);
+  });
+  const { folderCache } = await dist('dist/node/index.js');
+  const { JA_HUBERT, modelUrl } = await dist('dist/model/index.js');
   await folderCache(cacheDir)(modelUrl(JA_HUBERT), { spec: JA_HUBERT });
 }
 
 // The clip: given, or the evaluation set's, or said now by the Mac's Japanese voice. Elsewhere (no `say`),
 // a synthesised stand-in: every check runs but the verdict (did the right word pass), which needs speech.
 let verdict = !values['no-verdict'];
+if (positionals[0] && !existsSync(positionals[0])) throw new Error(`no clip at ${positionals[0]}`);
 let wav = positionals[0] ?? join(homedir(), '.local/share/speech-match/sets/tts-macos-v3/ja/kyoko/kamera.wav');
 if (!existsSync(wav)) {
   wav = join(mkdtempSync(join(tmpdir(), 'sm-smoke-wav-')), 'clip.wav');

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- CI: a `browser-smoke` workflow runs the browser smoke test in headless Chromium weekly, by hand, and on pull requests that touch the model path (model and browser cached). The smoke script gains `--fetch-models` and `--no-verdict`; without a speech clip (Linux) it runs every check but the right/wrong verdict on a synthesised stand-in.
+- CI: a `browser-smoke` workflow runs the browser smoke test in headless Chromium weekly, by hand, and on pull requests that touch the library or the smoke test (model and browser cached). The smoke script gains `--fetch-models` and `--no-verdict`; without a speech clip (Linux) it runs every check but the right/wrong verdict on a synthesised stand-in.
 
 ## 0.8.1
 
