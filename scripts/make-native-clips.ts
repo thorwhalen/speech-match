@@ -14,7 +14,7 @@ import { seededRandom } from '../src/eval/degrade';
 import { seedOf } from '../src/node/tts';
 import { japanesePhones } from '../src/model/phones';
 
-const VOWEL_START = new Set(['a', 'i', 'u', 'e', 'o']);
+const GEMINABLE = new Set(['k', 's', 'sh', 't', 'ch', 'ts', 'p', 'ky', 'py']);
 const RATES: Record<string, string[]> = { normal: [], slow: ['-r', '120'], fast: ['-r', '230'] };
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { words: { type: 'string', default: '240' } } });
 const out = positionals[0];
@@ -34,8 +34,8 @@ const words = Array.from({ length: Number(values.words) }, (_, i) => {
   // Now and then a length mora, so ン ッ ー get native statistics too.
   const extra = rnd();
   if (extra < 0.15) w += 'ん';
-  // ッ only before a mora that starts with a consonant (a geminate needs one to double).
-  else if (extra < 0.25 && !VOWEL_START.has(japanesePhones([w.slice(1, 2)])[0]![0]!.alts[0]!)) w = w.slice(0, 1) + 'っ' + w.slice(1);
+  // ッ only before a mora that starts with a voiceless obstruent, where Japanese geminates.
+  else if (extra < 0.25 && GEMINABLE.has(japanesePhones([w.slice(1, 2)])[0]![0]!.alts[0]!)) w = w.slice(0, 1) + 'っ' + w.slice(1);
   else if (extra < 0.35) w = w.slice(0, 1) + 'ー' + w.slice(1);
   return { id: `w${i}`, text: w };
 });

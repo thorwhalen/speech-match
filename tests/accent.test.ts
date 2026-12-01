@@ -13,12 +13,17 @@ describe('nativePercentile and deciles', () => {
     expect(nativePercentile(-5.5, stats)).toBeCloseTo(0.45, 9);
     expect(nativePercentile(-11, stats)).toBe(0);
   });
-  it('tied deciles are one knot at their mid-rank: no cliff just below the tie', () => {
+  it('mid-rank for ties (within a small tolerance), the top of the lower block below them', () => {
     const peaked = { n: 11, quantiles: [-6, -2, -1, 0, 0, 0, 0, 0, 0, 0, 0] };
     expect(nativePercentile(0, peaked)).toBeCloseTo(0.65, 9); // deciles 3..10 tied: mid-rank 6.5 / 10
-    expect(nativePercentile(-1e-4, peaked)).toBeGreaterThan(0.64);
+    expect(nativePercentile(-1e-4, peaked)).toBeCloseTo(0.65, 9); // within the tolerance
+    expect(nativePercentile(-0.5, peaked)).toBeCloseTo(0.25, 9); // halfway from rank 0.2 (-1) to rank 0.3 (where the tie starts)
     expect(nativePercentile(-1.5, peaked)).toBeCloseTo(0.15, 9);
-    expect(Math.min(1, 2 * nativePercentile(0, peaked))).toBe(1); // a phone as good as most natives scores 1
+    const mostlyZero = { n: 11, quantiles: [-4.959, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+    expect(nativePercentile(-2.5, mostlyZero)).toBeLessThan(0.06); // below 90% of natives: near the bottom, not mid-table
+    expect(nativePercentile(NaN, peaked)).toBeNaN();
+    expect(nativePercentile(0, { n: 0, quantiles: [] })).toBeNaN();
+    expect(nativePercentile(0, { n: 5, quantiles: new Array(11).fill(0) })).toBe(0.5);
   });
 });
 
@@ -59,6 +64,14 @@ describe('createAccentScorer (fake model)', () => {
     const a = createAccentScorer({ models: { zh }, native: { 'fake-accent-zh': { ...nativeStats, 'tone *': { n: 100, quantiles: [-9, -4, -3, -2, -1.5, -1, -0.8, -0.5, -0.3, -0.1, 0] } } } });
     const r = (await a(clip('▁ n i x ɑ ʊ'), { text: 'nǐ hǎo', lang: 'zh' }))!;
     expect(r.phones.filter((p) => p.phone.startsWith('tone')).map((p) => [p.phone, p.unit])).toEqual([['tone 2', 0], ['tone 3', 1]]); // 3-3 sandhi
+    expect(r.phones.every((p) => Number.isFinite(p.percentile))).toBe(true);
+  });
+
+  it('an empty table for a model falls back on the shipped statistics', async () => {
+    const shippedModel = { ...model, id: 'japanese-hubert-phoneme-ctc@x' };
+    const a = createAccentScorer({ models: { ja: shippedModel }, native: { 'japanese-hubert-phoneme-ctc': {} } });
+    const r = (await a(clip('m e r o N'), melon))!;
+    expect(r.detail.native).toBe('shipped');
     expect(r.phones.every((p) => Number.isFinite(p.percentile))).toBe(true);
   });
 

@@ -62,35 +62,39 @@ export interface AccentOptions {
   /** Phone model per language (`*` for any other). Default: Japanese HuBERT for `ja`, ZIPA for `zh`. */
   models?: Record<string, ModelSource>;
   load?: LoadOptions;
-  /** Native statistics per model, keyed by `ModelSpec.name` (the model's id before `@`); a model missing here uses the shipped `NATIVE_GOP`. */
+  /** Native statistics per model, keyed by `ModelSpec.name` (the model's id before `@`); a model missing here, or a phone with neither its own nor pooled statistics in it, uses the shipped `NATIVE_GOP`. */
   native?: NativeTable;
   /** A phone below this native percentile is flagged as deviating. Default 0.05. */
   deviateBelow?: number;
 }
 
+/** Goodness values this close (nats) count as equal: the model's own noise. */
+const TIE = 0.05;
+
 /**
- * Native percentile of `gop` from a phone's deciles. Equal deciles (most natives score exactly 0)
- * form one knot at their mid-rank, and the percentile is interpolated between knots, so there is no
- * cliff just below a tied value: 0 below the lowest decile, 1 above the highest.
+ * Native percentile of `gop` from a phone's deciles: the share of natives below it plus half of those
+ * equal to it (mid-rank). Equal deciles form one block (most natives score exactly 0); a value within
+ * `TIE` of a block is at its mid-rank; between blocks, interpolated from the top of the lower one to
+ * the bottom of the upper one. 0 below the lowest decile, 1 above the highest, NaN without statistics.
  */
 export function nativePercentile(gop: number, stats: NativePhoneStats): number {
   const q = stats.quantiles;
   const last = q.length - 1;
-  const knots: Array<[number, number]> = [];
+  if (!(last >= 0) || !Number.isFinite(gop)) return NaN;
+  const blocks: Array<{ v: number; lo: number; hi: number }> = [];
   for (let k = 0; k <= last; ) {
     let e = k;
     while (e < last && q[e + 1] === q[k]) e++;
-    knots.push([q[k]!, (k + e) / 2 / last]);
+    blocks.push({ v: q[k]!, lo: last ? k / last : 0, hi: last ? e / last : 1 });
     k = e + 1;
   }
-  if (gop > knots[knots.length - 1]![0]) return 1;
-  if (gop < knots[0]![0]) return 0;
+  for (const b of blocks) if (Math.abs(gop - b.v) <= TIE) return (b.lo + b.hi) / 2;
+  if (gop < blocks[0]!.v) return 0;
+  if (gop > blocks[blocks.length - 1]!.v) return 1;
   let i = 0;
-  while (i < knots.length - 1 && knots[i + 1]![0] <= gop) i++;
-  const [x0, p0] = knots[i]!;
-  const next = knots[i + 1];
-  if (!next || gop === x0) return p0;
-  return p0 + ((gop - x0) / (next[0] - x0)) * (next[1] - p0);
+  while (blocks[i + 1]!.v < gop) i++;
+  const [a, b] = [blocks[i]!, blocks[i + 1]!];
+  return a.hi + ((gop - a.v) / (b.v - a.v)) * (b.lo - a.hi);
 }
 
 /** Per slot: the phone's goodness (best path with it, minus with an optional wildcard in its place), and the best alignment. */
@@ -196,14 +200,18 @@ export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, tar
     const modelP = modelFor(lang);
     if (!modelP) return null;
     const model = await modelP;
-    // Your table for this model, else the shipped one; no statistics at all: nothing to place the phones among.
+    // Your table for this model, phone by phone, falling back on the shipped one; neither: nothing to place the phones among.
     const name = model.id.split('@')[0]!;
-    const table = native[name] ?? NATIVE_GOP[name];
-    if (!table || !(table['*'] || Object.keys(table).length)) return null;
+    const given = native[name] ?? {};
+    const shipped = NATIVE_GOP[name] ?? {};
+    if (!Object.keys(given).length && !Object.keys(shipped).length) return null;
+    let fellBack = 0;
     const m = await measure(audio, target, model);
     if (!m) return null;
     const place = (key: string, pooled: string, value: number) => {
-      const stats = table[key] ?? table[pooled];
+      const own = given[key] ?? given[pooled];
+      if (!own && Object.keys(given).length) fellBack++;
+      const stats = own ?? shipped[key] ?? shipped[pooled];
       const percentile = stats && Number.isFinite(value) ? nativePercentile(value, stats) : NaN;
       return { percentile, score: Number.isFinite(percentile) ? Math.min(1, 2 * percentile) : NaN, deviates: Number.isFinite(percentile) && percentile < deviateBelow };
     };
@@ -222,7 +230,7 @@ export function createAccentScorer(opts: AccentOptions = {}): (audio: Audio, tar
       score: mean(scored),
       units: m.units.map((s, u) => ({ label: s.label, score: mean(scored.filter((p) => p.unit === u)), phones: all.filter((p) => p.unit === u) })),
       phones: all,
-      detail: { scorer: `accent:${model.id}`, native: native[name] ? 'given' : 'shipped', deviating: all.filter((p) => p.deviates).map((p) => p.phone) },
+      detail: { scorer: `accent:${model.id}`, native: Object.keys(given).length ? 'given' : 'shipped', ...(fellBack ? { shippedFallbacks: fellBack } : {}), deviating: all.filter((p) => p.deviates).map((p) => p.phone) },
     };
   };
 }
@@ -247,8 +255,9 @@ export interface BuildNativeOptions {
 /**
  * Native statistics for one model from native renditions (e.g. a teacher's recordings). Phones and
  * tones with `minSamples` samples get their own deciles; the others are judged against your pooled
- * ones (`*`, `tone *`: the same speaker, all phones), so a table never mixes two speakers. Only when
- * a pool itself has fewer than `minSamples` does `base` stand in for that group (its phones and pool).
+ * ones (`*`, `tone *`: the same speaker, all phones), so within a group (phones, tones) statistics
+ * come from one speaker. When a group's pool has fewer than `minSamples`, `base` stands in for that
+ * whole group; with no base it is left out, and the accent scorer then uses the shipped statistics for it.
  */
 export async function buildNativeTable(renditions: ReadonlyArray<{ audio: Audio; target: Target }>, model: PhoneModel, { minSamples = 20, base = {} }: BuildNativeOptions = {}): Promise<Record<string, NativePhoneStats>> {
   const by = new Map<string, number[]>();
