@@ -138,8 +138,8 @@ interface Prepared {
   /** MFCCs of the speech span, per warp. */
   feats: Map<number, Float64Array[]>;
   st: Array<number | null>;
-  /** Share of the frames that hold sound (energy) with a voice-like periodicity (YIN clarity >= 0.5, 70-1100 Hz): see `minVoiced`. */
-  voiced: number;
+  /** Per frame: holds sound (energy). */
+  active: Uint8Array;
   /** Per-frame RMS over the whole clip. */
   rms: Float64Array;
   /** Seconds per frame (the hop). */
@@ -167,18 +167,7 @@ function prepare(audio: Audio, cfg: TemplateConfig, warps: number[], features: F
   const feats = new Map<number, Float64Array[]>();
   for (const a of warps) feats.set(a, act.end >= act.start ? features({ audio, samples: x, sampleRate: cfg.sampleRate, grid }, { from: act.start, to: act.end }, a) : []);
   const st = semitoneTrack(pitchTrack(x, cfg.sampleRate, grid.hop, frames));
-  // Voicing for the noise gate: its own track up to 1100 Hz (high or sung voices; not below 70 Hz, where
-  // brown noise and mains hum turn periodic), read as clarity (a breathy or noisy voice keeps some), over
-  // the frames that hold sound only (a click far from a short word does not dilute it).
-  const vt = pitchTrack(x, cfg.sampleRate, grid.hop, frames, { maxHz: 1100 });
-  let on = 0;
-  let periodic = 0;
-  act.active.forEach((a, i) => {
-    if (!a) return;
-    on++;
-    if ((vt[i]?.clarity ?? 0) >= VOICED_CLARITY) periodic++;
-  });
-  const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st, voiced: on ? periodic / on : 0, rms: act.rms, hopS: grid.hop / cfg.sampleRate };
+  const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st, active: act.active, rms: act.rms, hopS: grid.hop / cfg.sampleRate };
   if (!cache.has(audio)) cache.set(audio, new Map());
   cache.get(audio)!.set(key, p);
   return p;
@@ -218,7 +207,7 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
     const attempt = prepare(audio, cfg, cfg.warps, features);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
-    const voiced = attempt.voiced;
+    const voiced = voicedShare(attempt, cfg.sampleRate);
     if (voiced < cfg.minVoiced && !mayBeVoiceless(target)) return { ...empty('no voice heard'), detail: { why: 'no voice heard', voiced } };
     const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1], features), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
@@ -262,8 +251,32 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 
 type UnitOut = UnitScore & { detailTone?: number };
 
-/** YIN clarity at or above which a frame counts as voiced for the noise gate (right answers 0.58 and up on average, noise 0.33 at most). */
+/** YIN clarity (at a real dip) at or above which a frame counts as voiced for the noise gate. */
 const VOICED_CLARITY = 0.5;
+const voicedCache = new WeakMap<Prepared, number>();
+
+/**
+ * Share of the frames that hold sound with a voice-like periodicity: YIN clarity at a real dip of 0.5 or
+ * more, on a track of its own up to 1100 Hz (high or sung voices; not below 70 Hz, where brown noise and
+ * mains hum turn periodic). Over the sounding frames only, so a click far from a short word does not
+ * dilute it; by clarity, so a breathy or noisy voice keeps some. Computed for the attempt only, once.
+ */
+function voicedShare(p: Prepared, sampleRate: number): number {
+  const hit = voicedCache.get(p);
+  if (hit !== undefined) return hit;
+  const grid = gridFor(sampleRate);
+  const vt = pitchTrack(p.x, sampleRate, grid.hop, p.frames, { maxHz: 1100 });
+  let on = 0;
+  let periodic = 0;
+  p.active.forEach((a, i) => {
+    if (!a) return;
+    on++;
+    if ((vt[i]?.clarity ?? 0) >= VOICED_CLARITY) periodic++;
+  });
+  const share = on ? periodic / on : 0;
+  voicedCache.set(p, share);
+  return share;
+}
 
 /** Japanese whose every mora may be devoiced (ス, ツ, キ, ふく…): said alone it may carry no voiced frame. */
 function mayBeVoiceless(target: Target): boolean {
