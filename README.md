@@ -1,6 +1,6 @@
 # speech-match
 
-Did the learner say the word? `score(audio, target, { tolerance })` answers in the browser, with no model to download and a tolerance you tune.
+Did the learner say the word? `score(audio, target, { tolerance })` answers in the browser, with no model to download and a tolerance you tune. An optional model-backed scorer (`speech-match/model`) judges the phones themselves, independently of the speaker.
 
 ```ts
 import { score } from 'speech-match';
@@ -35,7 +35,7 @@ On a reproducible set built from the macOS voices (Mandarin: one voice as the te
 | 0.5 (default) | 98% | 3% | 60% |
 | 0.75 | 100% | 21% | 89% |
 
-The right word outscores every other word 96% of the time (ROC area 0.998); between a right word and one with a unit wrong, made the same way, the ROC area is 0.902. Each unit in `units` carries its `span` in the attempt (on spliced clips with known boundaries, 17 ms from the truth on average), and the lowest-scoring unit is the wrong one in 87% of near misses (chance: 45%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; see [issue #1](https://github.com/thorwhalen/speech-match/issues/1)).
+The right word outscores every other word 96% of the time (ROC area 0.998); between a right word and one with a unit wrong, made the same way, the ROC area is 0.902. Each unit in `units` carries its `span` in the attempt (on spliced clips with known boundaries, 17 ms from the truth on average), and the lowest-scoring unit is the wrong one in 87% of near misses (chance: 45%). Synthetic voices are easier than learners: treat this as an upper bound. A spoken kana against the same kana SUNG in a song is much harder (sung references are a weak match for speech; the model-backed scorer below judges the attempt's phones without the reference's sound, though how it hears sung input is untested).
 
 ## Adaptive tolerance
 
@@ -55,7 +55,36 @@ It is pure: the app stores the passes it already has, and chooses the scope (one
 
 ## The seam
 
-The scorer is a keyword argument: `score(audio, target, { scorer })`, a function `(audio, target, { tolerance }) => MatchResult | Promise<MatchResult>`. `createTemplateScorer({...})` exposes every tunable of the default. A model-backed scorer (a CTC phone recogniser used GOP-style) is the planned second one: see [docs/research.md](docs/research.md) and the issues.
+The scorer is a keyword argument: `score(audio, target, { scorer })`, a function `(audio, target, { tolerance }) => MatchResult | Promise<MatchResult>`. `createTemplateScorer({...})` exposes every tunable of the default.
+
+## The model-backed scorer
+
+```ts
+import { createModelScorer } from 'speech-match/model';   // npm install onnxruntime-web
+
+const scorer = createModelScorer();   // Japanese and Mandarin phone recognisers, fetched on first use
+const r = await score(attempt, { text: 'メロン', lang: 'ja' }, { scorer });
+r.units;  // [{ label: 'メ', expected: 'm e', heard: 'm e', span, score }, ..., { label: 'ン', expected: 'N', heard: '', span, score }]  (a dropped ン scores low)
+```
+
+A phone recogniser (CTC) hears the attempt, and each unit is scored by how much likelihood the attempt loses when that unit must be its expected phones rather than anything at all, nothing included (segmentation-free goodness of pronunciation), so a dropped ン or ッ counts as wrong. It needs no reference and no competitors, so the learner's voice does not have to resemble the teacher's. Unit spans come from the alignment. Mandarin tones still come from the pitch, against the reference's contour over the same syllable when there is a reference (the phone model has no tones). Languages without a model, and targets without `text`, go to the default scorer (`fallback`).
+
+The models are fetched at runtime from the Hugging Face Hub, pinned to a revision, and cached (the browser's Cache API; in Node a folder, `~/.cache/speech-match/models`), never bundled:
+
+- Japanese: [japanese-hubert-base-phoneme-ctc-v4](https://huggingface.co/air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX), 63 MB, Apache-2.0, OpenJTalk phonemes.
+- Mandarin: [ZIPA-CR small](https://huggingface.co/anyspeech/zipa-small-crctc-500k) (Zhu et al., ACL 2025), 71 MB, **CC-BY-4.0: show its attribution** (`ZIPA_SMALL.attribution`) where scores are shown. Its 80-bin filterbank front end is ported to TypeScript and tested against lhotse's.
+
+Any phone model fits through `models: { ja: myModel }` (a `PhoneModel`, or `loadPhoneModel(spec)` for another ONNX CTC model); `load: { ort, fetchBytes, onProgress }` chooses the runtime, where the bytes come from, and a progress callback. In a browser each clip takes about 0.2-0.35 s on the WASM backend.
+
+On the same TTS set, against the default (Mandarin and Japanese together):
+
+| at tolerance | right word passes | other word passes | one unit wrong passes |
+|---|---|---|---|
+| 0.25 | 79% (default 74%) | 0% (0%) | 16% (10%) |
+| 0.5 | 93% (98%) | 2% (3%) | 43% (60%) |
+| 0.75 | 98% (100%) | 13% (21%) | 85% (89%) |
+
+On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.903 against 0.881, the right word top-scoring 99% against 94%, and at tolerance 0.25 it passes 85% of right words against 56%. It finds the wrong unit in 89% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 85% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
 
 ## CLI
 
@@ -63,6 +92,7 @@ The scorer is a keyword argument: `score(audio, target, { scorer })`, a function
 speech-match score attempt.wav reference.wav --text "ma1" --lang zh --against other.wav   # the result as JSON (16-bit wav)
 speech-match make-tts-set ~/.local/share/speech-match/sets/tts-macos                     # macOS: an evaluation set from the system voices
 speech-match evaluate ~/.local/share/speech-match/sets/tts-macos                         # ROC, pass rates per tolerance, wrong-unit localisation
+speech-match evaluate ~/.local/share/speech-match/sets/tts-macos --scorer model           # the same with the model-backed scorer (needs onnxruntime-node)
 ```
 
 `evaluate` works on any set folder (`set.json` + WAVs), e.g. your own recordings; `speech-match/node` has `loadSet`, `saveSet`, `readWav`, `writeWav`, and `evaluate()` itself is in the core.

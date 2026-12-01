@@ -69,3 +69,47 @@ zh/voice-down    n=70  AUC 1  AUC near-miss NaN  EER 1%  top-1 99%
 zh/voice-up      n=70  AUC 1  AUC near-miss NaN  EER 0%  top-1 100%
                  t=0: 34%/0%/-  t=0.25: 79%/0%/-  t=0.5: 100%/4%/-  t=0.75: 100%/23%/-  t=1: 100%/73%/-
 ```
+
+## Results (v0.5 model-backed scorer)
+
+`speech-match evaluate <set> --scorer model`, same set, defaults `unitScale` 1, `unitSpan` 3.5, `unitSlack` 0.2 (chosen on this set from a small grid; the per-phone loss of right words has a median of 0 nats, other words about 7).
+
+- **Against the default, overall** (pass rates right / other / near miss at 0.5): 93/2/43 against 98/3/60; ROC area 0.990 against 0.998, near-miss ROC area 0.896 against 0.902. Most attempts here are the reference's own voice, which the default matches almost to itself; the model scorer never looks at the reference's sound.
+- **On the other voice** (Mandarin, the Taiwan voice, against the mainland reference): ROC area 0.999 against 0.997, near-miss ROC area 0.903 against 0.881, top-1 99% against 94%; pass rates at 0.25: 85/0/19 against 56/0/7; at 0.5: 98/2/47 against 99/4/57. This is the case the model scorer is for: a learner who does not sound like the teacher.
+- **Where it is weak:** very fast synthetic speech, where the recogniser mishears (Japanese right words pass 85% at 0.5; パン said in 164 ms is heard as ン alone). Discounting what the model already mishears in the reference (`referenceRelief`) helped little here (85% to 88%) and would forgive everything against a reference the model cannot hear (a sung one), so it is off by default.
+- **Units:** the wrong unit is the lowest in 89% of near misses (default 87%). Boundaries: 24 ms from the truth (Japanese 14 ms, Mandarin 29 ms); ZIPA's frames are shifted by its subsampling (frame j sits on filterbank frame 2j+3), which `frameOffset` corrects (Mandarin was 47 ms without it).
+- **Tones** are scored as in the default (pitch contours), so tone-only near misses are judged by the same means; the phone scores only make the rest of the word stricter.
+
+```
+scores at tolerance 0.5; pass rates: positive / other word / near miss
+scores at tolerance 0.5; pass rates: positive / other word / near miss
+all              n=690  AUC 0.99  AUC near-miss 0.896  EER 4%  top-1 94%  wrong unit found 89% (chance 45%, n=206)  boundary error 24 ms (n=92)
+                 t=0: 47%/0%/4%  t=0.25: 79%/0%/16%  t=0.5: 93%/2%/43%  t=0.75: 98%/13%/85%  t=1: 100%/58%/97%
+ja               n=200  AUC 0.985  AUC near-miss 0.852  EER 7%  top-1 88%  wrong unit found 90% (chance 33%, n=56)  boundary error 14 ms (n=32)
+                 t=0: 51%/0%/4%  t=0.25: 65%/1%/7%  t=0.5: 85%/2%/41%  t=0.75: 94%/9%/96%  t=1: 100%/38%/100%
+ja/clean         n=40  AUC 0.993  AUC near-miss 0.871  EER 3%  top-1 94%  wrong unit found 75% (chance 29%, n=8)
+                 t=0: 63%/0%/0%  t=0.25: 72%/0%/13%  t=0.5: 88%/1%/38%  t=0.75: 97%/6%/88%  t=1: 100%/33%/100%
+ja/noise         n=32  AUC 0.953  AUC near-miss NaN  EER 13%  top-1 75%
+                 t=0: 25%/0%/-  t=0.25: 44%/1%/-  t=0.5: 72%/3%/-  t=0.75: 88%/13%/-  t=1: 100%/47%/-
+ja/spliced       n=64  AUC 0.992  AUC near-miss 0.842  EER 6%  top-1 94%  wrong unit found 92% (chance 33%, n=48)  boundary error 14 ms (n=32)
+                 t=0: 44%/0%/4%  t=0.25: 63%/0%/6%  t=0.5: 94%/2%/42%  t=0.75: 94%/14%/98%  t=1: 100%/53%/100%
+ja/voice-down    n=32  AUC 0.992  AUC near-miss NaN  EER 6%  top-1 91%
+                 t=0: 59%/0%/-  t=0.25: 72%/1%/-  t=0.5: 91%/2%/-  t=0.75: 97%/7%/-  t=1: 100%/33%/-
+ja/voice-up      n=32  AUC 0.99  AUC near-miss NaN  EER 6%  top-1 88%
+                 t=0: 63%/0%/-  t=0.25: 72%/1%/-  t=0.5: 88%/2%/-  t=0.75: 97%/7%/-  t=1: 100%/32%/-
+zh               n=490  AUC 0.997  AUC near-miss 0.911  EER 2%  top-1 97%  wrong unit found 89% (chance 50%, n=150)  boundary error 29 ms (n=60)
+                 t=0: 46%/0%/5%  t=0.25: 85%/0%/19%  t=0.5: 97%/2%/43%  t=0.75: 99%/14%/81%  t=1: 100%/68%/96%
+zh/clean         n=100  AUC 1  AUC near-miss 0.752  EER 1%  top-1 100%  wrong unit found 67% (chance 50%, n=30)
+                 t=0: 59%/0%/23%  t=0.25: 93%/0%/97%  t=0.5: 99%/0%/100%  t=0.75: 100%/9%/100%  t=1: 100%/60%/100%
+zh/noise         n=70  AUC 0.988  AUC near-miss NaN  EER 6%  top-1 91%
+                 t=0: 29%/0%/-  t=0.25: 71%/0%/-  t=0.5: 91%/5%/-  t=0.75: 99%/32%/-  t=1: 100%/85%/-
+zh/spliced       n=180  AUC 0.991  AUC near-miss 0.965  EER 2%  top-1 98%  wrong unit found 94% (chance 50%, n=120)  boundary error 29 ms (n=60)
+                 t=0: 23%/0%/0%  t=0.25: 80%/0%/0%  t=0.5: 98%/1%/29%  t=0.75: 98%/13%/77%  t=1: 100%/68%/95%
+zh/voice-down    n=70  AUC 1  AUC near-miss NaN  EER 0%  top-1 100%
+                 t=0: 57%/0%/-  t=0.25: 99%/0%/-  t=0.5: 100%/1%/-  t=0.75: 100%/8%/-  t=1: 100%/60%/-
+zh/voice-up      n=70  AUC 0.998  AUC near-miss NaN  EER 3%  top-1 97%
+                 t=0: 57%/0%/-  t=0.25: 80%/0%/-  t=0.5: 96%/1%/-  t=0.75: 100%/11%/-  t=1: 100%/65%/-
+```
+
+Joined pinyin (`zúqiú`, standard spelling for a word) was read as one syllable before 0.5, by both scorers; it is now cut into syllables, which gives the default per-syllable tones and units on such targets and makes it stricter on long words (the worst-unit cap now applies to them).
+
