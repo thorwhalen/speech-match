@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- `speech-match/model`: a model-backed scorer, `createModelScorer()`, for the `scorer` argument. Phone recognisers (Japanese HuBERT phoneme CTC, Apache-2.0; ZIPA-CR small for Mandarin, CC-BY-4.0) score each unit goodness-of-pronunciation style from a CTC alignment of the expected phones: no reference or competitors needed, so it does not depend on the learner sounding like the teacher. Mandarin tones still from pitch. Models are fetched at runtime (pinned revisions) and cached, never bundled; onnxruntime-web (browser) or onnxruntime-node are optional peer dependencies. Parts are exported: `loadPhoneModel`, the model specs, `ctcForward` / `ctcAlign`, the kana and pinyin phone tables, and a Kaldi-style filterbank matching lhotse.
+- `speech-match/node`: `createModelScorerNode`, `loadPhoneModelNode`, `folderCache`; CLI `score` and `evaluate` take `--scorer model`.
+- Fixed: joined pinyin (`zúqiú`, `Zhōngguó`) was one syllable; a run with tone marks is now cut into syllables (an apostrophe marks a cut before a vowel). This changes the default scorer's units and tones on such targets.
+
 ## 0.4.0
 
 - `adaptTolerance(history, options)`: the next tolerance from the learner's own passes and fails (a 2-down 1-up staircase, Levitt 1971, with PEST-style step growth to follow a learner who improves), settling where the learner passes about 71% of the time. Records may carry the tolerance they were scored at (a hand-picked tolerance restarts the staircase). Pure; `tolerance` stays the only knob of `score`.
