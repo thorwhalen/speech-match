@@ -150,3 +150,16 @@ zh/voice-up      n=70  AUC 0.999  AUC near-miss NaN  EER 2%  top-1 96%
                  t=0: 69%/0%/-  t=0.25: 93%/0%/-  t=0.5: 99%/2%/-  t=0.75: 100%/16%/-  t=1: 100%/43%/-
 ```
 
+## Tones (v0.7)
+
+Issue #4 asked for a learned tone comparison. What was built and measured:
+
+- **Training data**, regenerable and never committed: `scripts/tone-chars.py` picks, by code, 40 Mandarin syllables that have a common single-reading character in each of the four tones (GB2312 level 1, readings from pypinyin), leaving out every syllable of the evaluation words. `scripts/make-tone-clips.ts` has both Mac voices say each character alone and in 160 seeded random pairs (labels with 3-3 sandhi), at three rates: 1920 clips. `scripts/train-tones.ts` takes contours exactly as the scorers do, adds voice-shifted and noisy copies (11,290 syllables), and holds out a quarter of the syllables.
+- **A tone classifier** (multinomial logistic regression on the contour's six points, slope, curvature, range, minimum position, net rise): 70% right on held-out syllables, against 52% for the textbook shapes (`classifyTone`). Confusions are mostly 1/2 and 3/4.
+- **A pair comparison** ("same tone?", logistic regression on shape, level, slope and curvature differences and the classifier's overlap), trained on same-syllable pairs across voices, rates and degradations: ROC area 0.798 on held-out pairs against 0.695 for the hand-tuned `contourDistance`.
+- **On the evaluation set it did not carry over when there is a reference.** On the changed syllable of the natural tone near misses (劳师 for 老师 and the like; 11-18 syllables per cell, so read these as directions), the reference-contour distance separated right from wrong tones at ROC area 0.955 for the reference's own voice and 0.738 for the other voice, the pair comparison at 0.826 and 0.596. Most of this set's attempts share the reference's voice, where the raw distance is very precise.
+- **Without a reference the learned classifier wins**: changed-syllable ROC area 0.697 / 0.651 against 0.644 / 0.580 for textbook shapes; and with the model scorer given no reference, near-miss ROC area 0.882 against 0.867 (tone-only near misses 0.550 against 0.463, which is chance), pass rates at 0.5 99/2/46 against 99/4/58.
+- So `toneMethod` defaults to `auto`: the reference's contour when there is one, the classifier when there is not. `contour` and `learned` force one. The template scorer always has a reference, so its numbers do not depend on this.
+- **Neutral tones** are now compared with the reference's contour (they were skipped), which moved the default's Mandarin numbers slightly (pass rates at 0.25 73/0/11 instead of 71/0/11; at 0.5 99/3/63 instead of 99/4/63). Without a reference a neutral syllable is checked for being short and for stepping up after a third tone, down after the others.
+- **A tone gate** (`toneGate`: a confident tone mismatch caps the syllable) is available but off: at 0.6 it took tone near misses at 0.25 from 11% to 7% but right words from 73% to 70% here and from 77% to 72% on real recordings, and changed nothing at 0.5.
+

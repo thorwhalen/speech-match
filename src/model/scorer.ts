@@ -12,7 +12,9 @@
 import { resample, normalise } from '../dsp/resample';
 import { gridFor, frameCount } from '../dsp/frames';
 import { pitchTrack } from '../dsp/yin';
-import { classifyTone, contour, contourDistance, semitoneTrack, TONE_SHAPES } from '../dsp/tone';
+import { contour, semitoneTrack } from '../dsp/tone';
+import { scoreTone, type ToneMethod } from '../dsp/tone-score';
+import { toneOptions } from '../scorers/template';
 import { createTemplateScorer } from '../scorers/template';
 import { parsePinyin, spokenTones, unitsOf } from '../units';
 import type { Audio, MatchResult, Scorer, Target, UnitScore } from '../types';
@@ -36,6 +38,10 @@ export interface ModelScorerConfig {
   /** Tone distance (semitones) giving a tone score of 1/e at tolerance 0, and added per unit of tolerance. */
   toneScale: number;
   toneSpan: number;
+  /** As in the template scorer: the tone comparison (`auto`, `contour`, `learned`), and the confidence above which a tone mismatch caps the syllable. */
+  toneMethod: ToneMethod;
+  toneGate: number;
+  toneGateSlack: number;
   /** Pass mark = passBase - passSpan * tolerance. */
   passBase: number;
   passSpan: number;
@@ -55,6 +61,9 @@ export const MODEL_DEFAULTS: ModelScorerConfig = {
   toneWeight: 0.35,
   toneScale: 1.6,
   toneSpan: 3,
+  toneMethod: 'auto',
+  toneGate: 2,
+  toneGateSlack: 0.2,
   passBase: 0.75,
   passSpan: 0.5,
   referenceRelief: 0,
@@ -140,6 +149,13 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     const refContours = isZh && ref ? referenceContours(ref, slots, unitOf, specs.length, model) : [];
     const refGops = ref && cfg.referenceRelief > 0 ? unitGops(ref.logp, slots, unitOf, specs.length, model) : null;
 
+    // Attempt contours and durations per syllable, from the alignment's spans.
+    const secs = spanFrames.map((f) => (f ? ([Math.max(0, Math.min(clip.duration, model.frameOffset + f[0] * model.frameSeconds - clip.pad)), Math.max(0, Math.min(clip.duration, model.frameOffset + f[1] * model.frameSeconds - clip.pad))] as [number, number]) : null));
+    const attContours = secs.map((sp) => (isZh && sp ? contour(clip.st, Math.floor(sp[0] / clip.hopS), Math.ceil(sp[1] / clip.hopS)) : null));
+    const durs = secs.map((sp) => (sp ? sp[1] - sp[0] : 0));
+    const meanDur = durs.reduce((a, v) => a + v, 0) / Math.max(1, durs.length);
+    const relDur = durs.map((d) => (meanDur > 0 ? d / meanDur : 1));
+
     const unitScale = cfg.unitScale + cfg.unitSpan * tolerance;
     const gops = unitGops(clip.logp, slots, unitOf, specs.length, model, al.score);
     if (!gops) return empty('too short for the expected phones');
@@ -151,10 +167,7 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
       const acoustic = clamp01(Math.exp(gop / (nOwn * unitScale)));
       const f = spanFrames[u];
       const out: UnitScore & { tone?: number; acoustic: number } = { label: s.label, kind: s.kind, score: acoustic, acoustic };
-      if (f) {
-        const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
-        out.span = [at(f[0]), at(f[1])];
-      }
+      if (secs[u]) out.span = secs[u]!;
       const expected = phones[u]!.map((p) => p.alts[0]).join(' ');
       const heard = f ? tokensIn(clip.logp, f, model) : '';
       unitDetail.push({ gop: raw, ...(refGops ? { referenceGop: refGops[u] } : {}), expected, heard });
@@ -162,19 +175,17 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
         out.expected = expected;
         out.heard = heard;
       }
-      if (isZh && s.tone && s.tone <= 4 && out.span) {
-        const att = contour(clip.st, Math.floor(out.span[0] / clip.hopS), Math.ceil(out.span[1] / clip.hopS));
-        const exp = TONE_SHAPES[expectedTones[u] ?? s.tone];
-        const refC = refContours[u];
-        if (att) {
-          const dist = refC ? contourDistance(att, refC) : exp ? contourDistance(att.map((v) => v - att.reduce((p, q) => p + q, 0) / att.length), exp) : null;
-          if (dist !== null) {
-            const ts = clamp01(Math.exp(-dist / (cfg.toneScale + cfg.toneSpan * tolerance)));
-            out.tone = ts;
-            out.expected = `tone ${expectedTones[u] ?? s.tone}`;
-            out.heard = `tone ${classifyTone(att).tone}`;
-            out.score = clamp01((1 - cfg.toneInUnit) * acoustic + cfg.toneInUnit * ts);
-          }
+      if (isZh && s.tone && attContours[u]) {
+        const expectedTone = expectedTones[u] ?? s.tone;
+        const prev = u > 0 ? { contour: attContours[u - 1]!, tone: expectedTones[u - 1] ?? syls[u - 1]?.tone ?? 0 } : null;
+        const t = scoreTone({ attempt: attContours[u]!, reference: refContours[u], expected: expectedTone, previous: prev, relativeDuration: relDur[u] }, toneOptions(cfg, tolerance));
+        if (t) {
+          Object.assign(unitDetail[u]!, { tone: t.score, toneHeard: t.heard, toneConfidence: t.confidence });
+          out.tone = t.score;
+          out.expected = `tone ${expectedTone}`;
+          out.heard = `tone ${t.heard}`;
+          out.score = clamp01((1 - cfg.toneInUnit) * acoustic + cfg.toneInUnit * t.score);
+          if (t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
         }
       }
       return out;

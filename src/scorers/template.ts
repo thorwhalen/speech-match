@@ -13,7 +13,8 @@ import { boundaryCost, segment } from '../dsp/segment';
 import { gridFor, frameCount, type FrameGrid } from '../dsp/frames';
 import { mfcc } from '../dsp/mfcc';
 import { normalise, resample } from '../dsp/resample';
-import { contour, contourDistance, classifyTone, semitoneTrack, TONE_SHAPES } from '../dsp/tone';
+import { contour, semitoneTrack } from '../dsp/tone';
+import { scoreTone, type ToneMethod, type ToneScoreOptions } from '../dsp/tone-score';
 import { activity } from '../dsp/vad';
 import { pitchTrack } from '../dsp/yin';
 import type { Audio, MatchResult, Scorer, Target, UnitScore } from '../types';
@@ -44,6 +45,11 @@ export interface TemplateConfig {
   /** Tone distance (semitones) giving a score of 1/e, at tolerance 0 and added per unit of tolerance. */
   toneScale: number;
   toneSpan: number;
+  /** How a syllable's tone is compared: `contour` (hand-tuned contour distance), `learned` (tone models trained on synthetic voices), or `auto` (contour against a reference, learned without one); see `scoreTone`. */
+  toneMethod: ToneMethod;
+  /** When the tone comparison is at least this confident (0..1), the syllable's score is capped at its tone score + `toneGateSlack`, so a clear tone error can fail the word. Above 1: never. */
+  toneGate: number;
+  toneGateSlack: number;
   /** Pass mark = passBase - passSpan * tolerance. */
   passBase: number;
   passSpan: number;
@@ -81,6 +87,9 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   toneInUnit: 0.4,
   toneScale: 1.6,
   toneSpan: 3,
+  toneMethod: 'auto',
+  toneGate: 2,
+  toneGateSlack: 0.2,
   passBase: 0.75,
   passSpan: 0.5,
   minSpeechFrames: 8,
@@ -227,6 +236,9 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 
 type UnitOut = UnitScore & { detailTone?: number };
 
+/** The tone settings of a scorer config, as `scoreTone` takes them. */
+export const toneOptions = (cfg: { toneMethod: ToneMethod; toneScale: number; toneSpan: number }, tolerance: number): ToneScoreOptions => ({ method: cfg.toneMethod, scale: cfg.toneScale, span: cfg.toneSpan, tolerance });
+
 /** Mean of `stepCost` per attempt frame along a DTW path (a frame matched several times averages them). */
 function frameCosts(r: DtwResult, attemptLen: number): Float64Array {
   const sum = new Float64Array(attemptLen);
@@ -325,19 +337,18 @@ function unitScores(
       local *= clamp01((d - lo) / Math.max(1e-6, cfg.durOk - lo));
     }
     const out: UnitOut = { label: s.label, kind: s.kind, score: local, span: secs(i0, i1) };
-    if (isZh && s.tone && s.tone <= 4 && is.length) {
+    if (isZh && s.tone && is.length) {
       const att = contour(attempt.st, attempt.from + i0, attempt.from + i1 + 1);
       const refC = contour(ref.st, ref.from + a, ref.from + b);
-      const exp = TONE_SHAPES[expectedTones[u] ?? s.tone];
-      if (att) {
-        const dist = refC ? contourDistance(att, refC) : exp ? contourDistance(att.map((v) => v - att.reduce((p, q) => p + q, 0) / att.length), exp) : null;
-        if (dist !== null) {
-          const ts = clamp01(Math.exp(-dist / (cfg.toneScale + cfg.toneSpan * tolerance)));
-          out.detailTone = ts;
-          out.expected = `tone ${expectedTones[u] ?? s.tone}`;
-          out.heard = `tone ${classifyTone(att).tone}`;
-          out.score = clamp01((1 - cfg.toneInUnit) * local + cfg.toneInUnit * ts);
-        }
+      const expected = expectedTones[u] ?? s.tone;
+      const t = att && (expected <= 4 || refC) ? scoreTone({ attempt: att, reference: refC, expected }, toneOptions(cfg, tolerance)) : null;
+      if (t) {
+        out.detailTone = t.score;
+        out.expected = `tone ${expected}`;
+        out.heard = `tone ${t.heard}`;
+        out.score = clamp01((1 - cfg.toneInUnit) * local + cfg.toneInUnit * t.score);
+        // A confident tone mismatch can bound the syllable (and, through the worst-unit cap, the word).
+        if (t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
       }
     }
     return out;
