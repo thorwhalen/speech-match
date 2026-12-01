@@ -40,27 +40,32 @@ const LONGEST = Math.max(...[...SYLLABLES].map((x) => x.length));
 
 /**
  * Cut a toneless run into syllables, longest first with backtracking. A syllable that starts with a
- * vowel may only open a run: standard spelling writes an apostrophe before it otherwise (xī'ān, not
- * xian), so `xian` stays one syllable. Null when the run cannot be cut.
+ * vowel may only open a run (standard spelling writes an apostrophe before it otherwise: xī'ān, not
+ * xian, so `xian` stays one syllable), unless nothing else fits. `marks` (the tone mark on each
+ * character, 0 for none) forbids a syllable with two marks. Null when the run cannot be cut.
  */
-export function splitSyllables(run: string): string[] | null {
-  const go = (i: number): string[] | null => {
-    if (i === run.length) return [];
-    for (let n = Math.min(LONGEST, run.length - i); n > 0; n--) {
-      const syl = run.slice(i, i + n);
-      if (!SYLLABLES.has(syl) || (i > 0 && /^[aoe]/.test(syl))) continue;
-      const rest = go(i + n);
-      if (rest) return [syl, ...rest];
-    }
-    return null;
+export function splitSyllables(run: string, { marks }: { marks?: readonly number[] } = {}): string[] | null {
+  const marked = (i: number, n: number) => (marks ? marks.slice(i, i + n).filter(Boolean).length : 0);
+  const cut = (vowelInside: boolean) => {
+    const go = (i: number): string[] | null => {
+      if (i === run.length) return [];
+      for (let n = Math.min(LONGEST, run.length - i); n > 0; n--) {
+        const syl = run.slice(i, i + n);
+        if (!SYLLABLES.has(syl) || (!vowelInside && i > 0 && /^[aoe]/.test(syl)) || marked(i, n) > 1) continue;
+        const rest = go(i + n);
+        if (rest) return [syl, ...rest];
+      }
+      return null;
+    };
+    return go(0);
   };
-  return go(0);
+  return cut(false) ?? cut(true);
 }
 
 export function parsePinyin(text: string): PinyinSyllable[] {
   const out: PinyinSyllable[] = [];
-  // A run is letters (with marks, ü) optionally followed by one tone digit.
-  const re = /[a-zA-ZüÜāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]+[1-5]?/gu;
+  // A run is Latin letters (marked vowels and ü included, any case) optionally followed by one tone digit.
+  const re = /\p{Script=Latin}+[1-5]?/gu;
   for (const m of text.normalize('NFC').match(re) ?? []) {
     let digit = 0;
     let base = '';
@@ -70,25 +75,30 @@ export function parsePinyin(text: string): PinyinSyllable[] {
       const lo = ch.toLowerCase();
       if (/[1-5]/.test(lo)) digit = Number(lo);
       else {
-        const marked = MARKED[lo];
-        base += marked ? marked[0] : lo === 'ü' ? 'v' : lo;
-        tones.push(marked ? marked[1] : 0);
+        const mk = MARKED[lo];
+        base += mk ? mk[0] : lo === 'ü' ? 'v' : lo;
+        tones.push(mk ? mk[1] : 0);
         chars.push(ch);
       }
     }
-    const marks = tones.filter(Boolean).length;
-    // A marked run is pinyin: cut joined syllables (zúqiú, gōngfu); a bare run stays whole.
-    const parts = marks > 0 ? splitSyllables(base) : null;
-    if (!parts || parts.length < 2) {
-      const tone = digit || tones.find(Boolean) || 5;
+    // A marked run is pinyin: cut joined syllables (zúqiú, gōngfu). A final erhua r (yìdiǎnr) stays in
+    // the last syllable's text and leaves its base. A bare run stays whole.
+    let parts: string[] | null = null;
+    if (tones.some(Boolean)) {
+      parts = splitSyllables(base, { marks: tones });
+      if (!parts && base.length > 1 && base.endsWith('r')) parts = splitSyllables(base.slice(0, -1), { marks: tones });
+    }
+    if (!parts) {
+      const tone = digit || tones.filter(Boolean).at(-1) || 5;
       out.push({ base, tone: tone as PinyinSyllable['tone'], text: m });
       continue;
     }
     let at = 0;
     parts.forEach((syl, k) => {
-      const t = tones.slice(at, at + syl.length).find(Boolean) || (k === parts.length - 1 && digit) || 5;
-      const written = chars.slice(at, at + syl.length).join('') + (k === parts.length - 1 && digit ? String(digit) : '');
-      out.push({ base: syl, tone: t as PinyinSyllable['tone'], text: written });
+      const last = k === parts!.length - 1;
+      const t = tones.slice(at, at + syl.length).find(Boolean) || (last && digit) || 5;
+      const end = last ? chars.length : at + syl.length;
+      out.push({ base: syl, tone: t as PinyinSyllable['tone'], text: chars.slice(at, end).join('') + (last && digit ? String(digit) : '') });
       at += syl.length;
     });
   }

@@ -108,9 +108,14 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
       return { ...r, detail: { ...r.detail, scorer: 'fallback' } };
     }
     const model = await modelP;
+    const flat = toSlots(phones, model);
+    if (!flat) {
+      const r = await fallback(audio, target, { tolerance });
+      return { ...r, detail: { ...r.detail, scorer: 'fallback', why: `${model.id} cannot spell every phone of the target` } };
+    }
+    const { slots, unitOf } = flat;
     const clip = await prepare(audio, model);
     const specs = unitsOf(target);
-    const { slots, unitOf } = toSlots(phones, model, lang);
     const ll = ctcForward(clip.logp, slots, model.blank);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why, scorer: model.id } });
     if (!Number.isFinite(ll)) return empty('too short for the expected phones');
@@ -223,13 +228,11 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
   return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR };
 }
 
-/** Flatten unit phones into CTC slots (token ids), with optional word-boundary slots for models that have one. */
-function toSlots(phones: PhoneSlot[][], model: PhoneModel, lang: string): { slots: Slot[]; unitOf: number[] } {
-  const id = (name: string) => {
-    const i = model.vocab.indexOf(name);
-    if (i < 0) throw new Error(`${model.id}: no token "${name}" (needed for ${lang})`);
-    return i;
-  };
+/**
+ * Flatten unit phones into CTC slots (token ids), with optional word-boundary slots for models that
+ * have one. Null when a phone has no spelling in the model's vocabulary (the scorer then falls back).
+ */
+function toSlots(phones: PhoneSlot[][], model: PhoneModel): { slots: Slot[]; unitOf: number[] } | null {
   const boundary = model.vocab.indexOf('▁');
   const slots: Slot[] = [];
   const unitOf: number[] = [];
@@ -237,14 +240,15 @@ function toSlots(phones: PhoneSlot[][], model: PhoneModel, lang: string): { slot
     if (boundary >= 0) (slots.push({ tokens: [boundary], optional: true }), unitOf.push(-1));
   };
   edge();
-  phones.forEach((unit, u) => {
+  for (const [u, unit] of phones.entries()) {
     if (u > 0) edge();
     for (const p of unit) {
       const ids = p.alts.map((a) => model.vocab.indexOf(a)).filter((i) => i >= 0);
-      slots.push({ tokens: ids.length ? ids : [id(p.alts[0]!)], optional: p.optional });
+      if (!ids.length) return null;
+      slots.push({ tokens: ids, optional: p.optional });
       unitOf.push(u);
     }
-  });
+  }
   edge();
   return { slots, unitOf };
 }
@@ -268,6 +272,7 @@ function tokensIn(logp: Float32Array[], [a, b]: [number, number], model: PhoneMo
  * something else there, or nothing.
  */
 function unitGops(logp: Float32Array[], slots: Slot[], unitOf: number[], n: number, model: PhoneModel, best = ctcAlign(logp, slots, model.blank).score): number[] {
+  if (!Number.isFinite(best)) return Array.from({ length: n }, () => 0); // the phones do not fit these frames: no information
   return Array.from({ length: n }, (_, u) => {
     const wild = slots.map((sl, i) => (unitOf[i] === u ? { tokens: 'any' as const, optional: true } : sl));
     return Math.min(0, best - ctcAlign(logp, wild, model.blank).score);

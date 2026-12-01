@@ -75,13 +75,12 @@ zh/voice-up      n=70  AUC 1  AUC near-miss NaN  EER 0%  top-1 100%
 `speech-match evaluate <set> --scorer model`, same set, defaults `unitScale` 1, `unitSpan` 3.5, `unitSlack` 0.2 (chosen on this set from a small grid; the per-phone loss of right words has a median of 0 nats, other words about 7).
 
 - **Against the default, overall** (pass rates right / other / near miss at 0.5): 93/2/43 against 98/3/60; ROC area 0.990 against 0.998, near-miss ROC area 0.896 against 0.902. Most attempts here are the reference's own voice, which the default matches almost to itself; the model scorer never looks at the reference's sound.
-- **On the other voice** (Mandarin, the Taiwan voice, against the mainland reference): ROC area 0.999 against 0.997, near-miss ROC area 0.903 against 0.881, top-1 99% against 94%; pass rates at 0.25: 85/0/19 against 56/0/7; at 0.5: 98/2/47 against 99/4/57. This is the case the model scorer is for: a learner who does not sound like the teacher.
+- **On the other voice** (Mandarin, the Taiwan voice, against the mainland reference): ROC area 0.999 against 0.997, near-miss ROC area 0.920 against 0.881, top-1 98% against 94%; pass rates at 0.25: 83/0/19 against 56/0/7; at 0.5: 97/2/46 against 99/4/57. This is the case the model scorer is for: a learner who does not sound like the teacher.
 - **Where it is weak:** very fast synthetic speech, where the recogniser mishears (Japanese right words pass 85% at 0.5; パン said in 164 ms is heard as ン alone). Discounting what the model already mishears in the reference (`referenceRelief`) helped little here (85% to 88%) and would forgive everything against a reference the model cannot hear (a sung one), so it is off by default.
 - **Units:** the wrong unit is the lowest in 89% of near misses (default 87%). Boundaries: 24 ms from the truth (Japanese 14 ms, Mandarin 29 ms); ZIPA's frames are shifted by its subsampling (frame j sits on filterbank frame 2j+3), which `frameOffset` corrects (Mandarin was 47 ms without it).
 - **Tones** are scored as in the default (pitch contours), so tone-only near misses are judged by the same means; the phone scores only make the rest of the word stricter.
 
 ```
-scores at tolerance 0.5; pass rates: positive / other word / near miss
 scores at tolerance 0.5; pass rates: positive / other word / near miss
 all              n=690  AUC 0.99  AUC near-miss 0.896  EER 4%  top-1 94%  wrong unit found 89% (chance 45%, n=206)  boundary error 24 ms (n=92)
                  t=0: 47%/0%/4%  t=0.25: 79%/0%/16%  t=0.5: 93%/2%/43%  t=0.75: 98%/13%/85%  t=1: 100%/58%/97%

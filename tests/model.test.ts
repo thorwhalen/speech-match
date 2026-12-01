@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseMorae, score } from '../src';
-import { ctcAlign, ctcForward, greedyDecode, japanesePhones, mandarinPhones, createModelScorer, cachedFetch, type PhoneModel, type Slot, JA_HUBERT } from '../src/model';
+import { ctcAlign, ctcForward, greedyDecode, japanesePhones, mandarinPhones, createModelScorer, cachedFetch, type PhoneModel, type Slot, JA_HUBERT, ZIPA_SMALL } from '../src/model';
 import { folderCache } from '../src/node';
 import type { Audio, Scorer } from '../src/types';
 
@@ -119,13 +119,11 @@ describe('phone tables', () => {
 
 // ------------------------------------------------------------------ the scorer, with a fake model
 
-const VOCAB = JA_HUBERT.vocab;
-const tok = (name: string) => VOCAB.indexOf(name);
-
 /** A phone model that hears, for each audio, a scripted phone sequence (3 frames per phone, blanks between). */
-function fakeModel(heard: WeakMap<Audio, string>): PhoneModel {
+function fakeModel(heard: WeakMap<Audio, string>, VOCAB: readonly string[] = JA_HUBERT.vocab, id = 'fake@0'): PhoneModel {
+  const tok = (name: string) => VOCAB.indexOf(name);
   return {
-    id: 'fake@0',
+    id,
     vocab: VOCAB,
     blank: 0,
     frameSeconds: 0.02,
@@ -187,6 +185,31 @@ describe('createModelScorer (fake model)', () => {
   it('goes to the fallback when no model covers the language or there is no text', async () => {
     expect((await score(clip(''), { text: 'nǐ hǎo', lang: 'zh' }, { scorer })).detail).toMatchObject({ mine: true, scorer: 'fallback' });
     expect((await score(clip(''), { lang: 'ja' }, { scorer })).detail).toMatchObject({ mine: true, scorer: 'fallback' });
+  });
+
+  it('falls back on a mora the model cannot spell', async () => {
+    const r = await score(clip('r e'), { text: 'レヴュー', lang: 'ja' }, { scorer });
+    expect(r.detail).toMatchObject({ mine: true, scorer: 'fallback' });
+  });
+
+  it('Mandarin: phones from the model, tones from the pitch, against the reference', async () => {
+    const zh = createModelScorer({ models: { zh: fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-zipa@0') }, referenceRelief: 0.5 });
+    const target = { text: 'nǐ hǎo', lang: 'zh', reference: clip('▁ n i x ɑ ʊ') };
+    const right = await score(clip('▁ n i x ɑ ʊ'), target, { scorer: zh });
+    expect(right.pass).toBe(true);
+    expect(right.units.map((u) => u.label)).toEqual(['nǐ', 'hǎo']);
+    expect(right.units[0]!.expected).toBe('tone 2'); // 3-3 sandhi
+    expect(right.units.every((u) => u.heard?.startsWith('tone '))).toBe(true);
+    expect((right.detail.units as Array<{ heard: string }>).map((u) => u.heard)).toEqual(['n i', 'x ɑ ʊ']);
+    const wrong = await score(clip('▁ t s a ɪ t ɕ j ɛ n'), target, { scorer: zh });
+    expect(wrong.pass).toBe(false);
+  });
+
+  it('a reference too short for the phones gives no relief, not NaN', async () => {
+    const zh = createModelScorer({ models: { zh: fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-zipa@1') }, referenceRelief: 1 });
+    const r = await score(clip('▁ t s a ɪ'), { text: 'nǐ hǎo', lang: 'zh', reference: clip('') }, { scorer: zh });
+    expect(Number.isFinite(r.score)).toBe(true);
+    expect(r.pass).toBe(false);
   });
 
   it('retries a model that failed to load', async () => {

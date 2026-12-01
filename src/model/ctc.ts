@@ -4,9 +4,13 @@
  * a slot that accepts any of several tokens (`u` or devoiced `U`), and an optional slot (a
  * word-boundary token, a vowel that may be devoiced away). A slot whose `tokens` is `'any'` accepts
  * any non-blank token, which is how a goodness-of-pronunciation denominator ("anything could be
- * here") is built; it is the one approximation (a wildcard may also run straight into a neighbour with
- * the same token). Otherwise this is exact CTC: with one required token per slot it is the textbook
- * forward algorithm, and the tests check it against brute-force enumeration of paths.
+ * here") is built. With one required token per slot this is the textbook CTC forward algorithm, and
+ * with alternatives it is exact too (one state per alternative); the tests check both against
+ * brute-force enumeration of paths. Two approximations, harmless where they are used (the scorer
+ * reads best paths, and the forward value only as a log-likelihood for display): when optional slots
+ * can spell the same phones two ways (two adjacent optional `a`), the forward sum counts both; and a
+ * wildcard's state may run through several different tokens, so a wildcard is an upper bound, not a
+ * probability.
  */
 
 export interface Slot {

@@ -74,7 +74,7 @@ The models are fetched at runtime from the Hugging Face Hub, pinned to a revisio
 - Japanese: [japanese-hubert-base-phoneme-ctc-v4](https://huggingface.co/air-air/japanese-hubert-base-phoneme-ctc-v4-ONNX), 63 MB, Apache-2.0, OpenJTalk phonemes.
 - Mandarin: [ZIPA-CR small](https://huggingface.co/anyspeech/zipa-small-crctc-500k) (Zhu et al., ACL 2025), 71 MB, **CC-BY-4.0: show its attribution** (`ZIPA_SMALL.attribution`) where scores are shown. Its 80-bin filterbank front end is ported to TypeScript and tested against lhotse's.
 
-Any phone model fits through `models: { ja: myModel }` (a `PhoneModel`, or `loadPhoneModel(spec)` for another ONNX CTC model); `load: { ort, fetchBytes, onProgress }` chooses the runtime, where the bytes come from, and a progress callback. In a browser each clip takes about 0.2-0.35 s on the WASM backend.
+Any phone model fits through `models: { ja: myModel }` (a `PhoneModel`, or `loadPhoneModel(spec)` for another ONNX CTC model); `load: { ort, fetchBytes, onProgress }` chooses the runtime, where the bytes come from, and a progress callback. On onnxruntime-web's WASM backend (measured in Node, one thread) a one-second clip takes about 0.2-0.35 s.
 
 On the same TTS set, against the default (Mandarin and Japanese together):
 
@@ -84,7 +84,7 @@ On the same TTS set, against the default (Mandarin and Japanese together):
 | 0.5 | 93% (98%) | 2% (3%) | 43% (60%) |
 | 0.75 | 98% (100%) | 13% (21%) | 85% (89%) |
 
-On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.903 against 0.881, the right word top-scoring 99% against 94%, and at tolerance 0.25 it passes 85% of right words against 56%. It finds the wrong unit in 89% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 85% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
+On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.920 against 0.881, the right word top-scoring 98% against 94%, and at tolerance 0.25 it passes 83% of right words against 56%. It finds the wrong unit in 89% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 85% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
 
 ## CLI
 

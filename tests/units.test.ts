@@ -18,6 +18,11 @@ describe('pinyin', () => {
     expect(bt('yǔmáoqiú')).toEqual(['yu3', 'mao2', 'qiu2']);
     expect(parsePinyin('zúqiú').map((s) => s.text)).toEqual(['zú', 'qiú']);
     expect(bt('nihao')).toEqual(['nihao5']); // no marks: not known to be pinyin, kept whole
+    expect(bt('Ōuzhōu')).toEqual(['ou1', 'zhou1']); // capital marked vowels
+    expect(bt('Àomén')).toEqual(['ao4', 'men2']);
+    expect(bt('yìdiǎnr')).toEqual(['yi4', 'dian3']); // erhua: the r stays in the text
+    expect(parsePinyin('yìdiǎnr').map((s) => s.text)).toEqual(['yì', 'diǎnr']);
+    expect(bt('Xīān')).toEqual(['xi1', 'an1']); // two marks are two syllables, even without the apostrophe
   });
   it('applies third-tone sandhi and 不/一', () => {
     expect(spokenTones(parsePinyin('nǐ hǎo'))).toEqual([2, 3]);
