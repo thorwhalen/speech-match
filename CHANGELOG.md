@@ -2,7 +2,7 @@
 
 ## 0.6.0
 
-- `createPosteriorgramScorer()` in `speech-match/model`: the default's DTW method on the phone models' posteriors (blank dropped, renormalised) instead of MFCCs; needs a reference, any language, no text needed; falls back to the model-backed scorer without a reference. Best of the three on the evaluation set, most clearly on a voice unlike the reference's.
+- `createPosteriorgramScorer()` in `speech-match/model`: the default's DTW method on the phone models' posteriors (blank dropped, renormalised) instead of MFCCs; needs a reference, any language, no text needed; falls back to the model-backed scorer without a reference. On the evaluation set: best of the three on a voice unlike the reference's, and strictest on near misses at a given pass rate; weaker than the default at telling Japanese words apart (top-1 86% against 96%). Its no-competitor cost curve is recalibrated for the posterior distance (`POSTERIORGRAM_DEFAULTS`).
 - `createTemplateScorer(config, { features, distance })`: the template's frame features and DTW frame distance are now seams (defaults unchanged: MFCCs, Euclidean); `dtw()` takes a `distance`.
 - `createModelScorer`'s `models` accepts `*` for any language; CLI `--scorer posteriorgram`; `speech-match/node` adds `createPosteriorgramScorerNode`.
 

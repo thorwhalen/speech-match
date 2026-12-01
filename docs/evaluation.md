@@ -114,10 +114,10 @@ Joined pinyin (`zúqiú`, standard spelling for a word) was read as one syllable
 
 ## Results (v0.6 posteriorgram DTW)
 
-`speech-match evaluate <set> --scorer posteriorgram`: the template scorer with its default settings except `warps: [1]` (no vocal-tract warps), on phone posteriors with the blank dropped and each frame renormalised, distance -log of the frames' inner product (floor 1e-4). A small grid (the floor, `rankWeight`, `ratioHi`, `unitHi`) moved nothing by more than a few points either way, so the template's defaults stand. Keeping the blank was clearly worse (Japanese top-1 71% against 86%): CTC frames are mostly blank, and the blank says nothing about which phone it is.
+`speech-match evaluate <set> --scorer posteriorgram`: the template scorer with its default settings except `warps: [1]` (no vocal-tract warps) and the no-competitor cost curve (`costLo` 1.2, `costHi` 2.4, `costSpan` 1.2: right words' DTW cost has a median of 1.05 and a 95th percentile of 2.1, other words' 5th percentile is 2.1; not exercised by this evaluation, which always has competitors), on phone posteriors with the blank dropped and each frame renormalised, distance -log of the frames' inner product (floor 1e-4). A small grid (the floor, `rankWeight`, `ratioHi`, `unitHi`) moved nothing by more than a few points either way, so the template's defaults stand. Keeping the blank was clearly worse (Japanese top-1 71% against 86%): CTC frames are mostly blank, and the blank says nothing about which phone it is.
 
 - **Overall**, against the default: pass rates at 0.25 91/0/26 against 74/0/10, at 0.5 98/3/61 against 98/3/60; ROC area 0.997 against 0.998, near-miss ROC area 0.909 against 0.902; the wrong unit found in 90% of near misses (87%); boundaries 24 ms (17 ms).
-- **Japanese**: near misses pass 34% at 0.5 against 52%, for 96% of right words against 97%.
+- **Japanese**: near misses pass 34% at 0.5 against 52%, for 96% of right words against 97%; but it tells Japanese words apart less well: top-1 86% against 96%, near-miss ROC area 0.902 against 0.947.
 - **On the other voice** (Mandarin, Taiwan voice against the mainland reference): ROC area 1.000 (default 0.997, model scorer 0.999), near-miss ROC area 0.936 (0.881, 0.920), top-1 99% (94%, 98%); at 0.25 92/0/27 (56/0/7, 83/0/19); at 0.5 100/3/71 (99/4/57, 97/2/46).
 
 ```

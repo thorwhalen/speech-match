@@ -27,9 +27,17 @@ export interface PosteriorgramOptions extends Partial<TemplateConfig> {
   floor?: number;
 }
 
-/** Template settings for posterior frames: no vocal-tract warps (posteriors do not need them); the rest re-tuned for this distance. */
+/**
+ * Template settings for posterior frames: no vocal-tract warps (posteriors do not need them), and the
+ * no-competitor cost curve recalibrated for this distance (on the evaluation set, right words' DTW
+ * cost has a median of 1.05 and a 95th percentile of 2.1; other words' 5th percentile is 2.1). With
+ * competitors, the template's ratio-based defaults stand: a small grid moved nothing by more than a few points.
+ */
 export const POSTERIORGRAM_DEFAULTS: Partial<TemplateConfig> = {
   warps: [1],
+  costLo: 1.2,
+  costHi: 2.4,
+  costSpan: 1.2,
 };
 
 /** -log of the frame similarity (the inner product of two posterior vectors), floored. */
@@ -39,21 +47,26 @@ const posteriorDistance = (floor: number) => (a: Float64Array, b: Float64Array) 
   return -Math.log(Math.max(s, floor));
 };
 
-// One featurizer per (model, blank handling), so the template's per-featurizer cache is shared across scorers.
-const resolved = new WeakMap<Audio, Map<string, Prepared>>();
-const featurizers = new Map<string, Featurizer>();
+/** Which model frame a 10 ms analysis frame reads: the one nearest its centre, on the model's clock (padding and frame offset included), clamped. */
+export function posteriorFrameIndex(frame: number, grid: { hop: number; win: number }, sampleRate: number, model: Pick<PhoneModel, 'frameOffset' | 'frameSeconds'>, pad: number, frames: number): number {
+  const t = (frame * grid.hop + grid.win / 2) / sampleRate;
+  return Math.max(0, Math.min(frames - 1, Math.round((t + pad - model.frameOffset) / model.frameSeconds)));
+}
+
+// Model outputs per clip, resolved before the (synchronous) template runs; one featurizer per model
+// object and blank handling, so the template's per-featurizer cache is shared across scorers.
+const resolved = new WeakMap<Audio, Map<PhoneModel, Prepared>>();
+const featurizers = new WeakMap<PhoneModel, Map<string, Featurizer>>();
 function featurizerFor(model: PhoneModel, blank: 'drop' | 'keep'): Featurizer {
-  const key = `${model.id}|${blank}`;
-  if (!featurizers.has(key)) {
-    featurizers.set(key, ({ audio, sampleRate, grid }, { from, to }) => {
-      const p = resolved.get(audio)?.get(model.id);
+  let byBlank = featurizers.get(model);
+  if (!byBlank) featurizers.set(model, (byBlank = new Map()));
+  if (!byBlank.has(blank)) {
+    byBlank.set(blank, ({ audio, sampleRate, grid }, { from, to }) => {
+      const p = resolved.get(audio)?.get(model);
       if (!p) throw new Error(`posteriorgram: no model output for this clip (${model.id})`);
       const out: Float64Array[] = [];
       for (let f = from; f <= to; f++) {
-        // The 10 ms frame's centre, on the model's frame clock.
-        const t = (f * grid.hop + grid.win / 2) / sampleRate;
-        const j = Math.max(0, Math.min(p.logp.length - 1, Math.round((t + p.pad - model.frameOffset) / model.frameSeconds)));
-        const row = p.logp[j]!;
+        const row = p.logp[posteriorFrameIndex(f, grid, sampleRate, model, p.pad, p.logp.length)]!;
         const v = Float64Array.from(row, (lp, k) => (blank === 'drop' && k === model.blank ? 0 : Math.exp(lp)));
         if (blank === 'drop') {
           const z = v.reduce((s, x) => s + x, 0) || 1;
@@ -64,7 +77,7 @@ function featurizerFor(model: PhoneModel, blank: 'drop' | 'keep'): Featurizer {
       return out;
     });
   }
-  return featurizers.get(key)!;
+  return byBlank.get(blank)!;
 }
 
 export function createPosteriorgramScorer(opts: PosteriorgramOptions = {}): Scorer {
@@ -86,7 +99,7 @@ export function createPosteriorgramScorer(opts: PosteriorgramOptions = {}): Scor
   const shared = Object.fromEntries(Object.keys(sources).map((k) => [k, () => modelFor(k)!]));
   const fallback = givenFallback ?? createModelScorer({ models: shared, load });
   const cfg = { ...TEMPLATE_DEFAULTS, ...POSTERIORGRAM_DEFAULTS, ...overrides };
-  const templates = new Map<string, Scorer>();
+  const templates = new Map<PhoneModel, Scorer>();
 
   return async (audio, target, { tolerance }) => {
     const refs = target.reference === undefined ? [] : Array.isArray(target.reference) ? target.reference : [target.reference];
@@ -102,11 +115,11 @@ export function createPosteriorgramScorer(opts: PosteriorgramOptions = {}): Scor
       clips.map(async (c) => {
         let m = resolved.get(c);
         if (!m) resolved.set(c, (m = new Map()));
-        if (!m.has(model.id)) m.set(model.id, await prepare(c, model));
+        if (!m.has(model)) m.set(model, await prepare(c, model));
       }),
     );
-    let template = templates.get(model.id);
-    if (!template) templates.set(model.id, (template = createTemplateScorer(cfg, { features: featurizerFor(model, blank), distance: posteriorDistance(floor) })));
+    let template = templates.get(model);
+    if (!template) templates.set(model, (template = createTemplateScorer(cfg, { features: featurizerFor(model, blank), distance: posteriorDistance(floor) })));
     const r = await template(audio, target, { tolerance });
     return { ...r, detail: { ...r.detail, scorer: `posteriorgram:${model.id}` } };
   };
