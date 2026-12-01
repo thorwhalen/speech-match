@@ -97,6 +97,12 @@ describe('createAccentScorer (fake model)', () => {
     expect((await unsure(clip('m e r o N'), melon)).detail.why).toBe("the target's phones were not heard");
   });
 
+  it('a single-unit target with nothing like speech heard scores 0, with the reason', async () => {
+    const strict = createAccentScorer({ models: { ja: model }, native: { 'fake-accent': nativeStats }, minSpeechMass: { ja: 0.99 } });
+    const r = await strict(clip('k a'), { text: 'カ', lang: 'ja' });
+    expect([r.score, r.detail.why]).toEqual([0, 'nothing like speech heard']);
+  });
+
   it('units carry their kind and span, like score() units', async () => {
     const r = await accent(clip('m e r o N'), melon);
     expect(r.units.map((u) => u.kind)).toEqual(['mora', 'mora', 'mora']);

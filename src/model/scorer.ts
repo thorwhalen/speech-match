@@ -58,9 +58,18 @@ export interface ModelScorerConfig {
    * heard: score 0. Goodness of pronunciation alone is relative, so silence or noise, where the model is
    * unsure of everything, would otherwise pass. Per language (`*` for the rest; a map you pass overrides only
    * the languages it names): the Japanese model is less sure of fast speech, and much less of noise, than
-   * ZIPA is. Targets of a single unit are exempt (one devoiced mora is as faint as noise).
+   * ZIPA is. Targets of a single unit are exempt (one devoiced mora is as faint as noise): see `minSpeechMass`.
    */
   minConfidence: number | Record<string, number>;
+  /**
+   * For single-unit targets (one kana), which the confidence floor exempts: the model's mean non-blank
+   * probability over the frames that hold sound, below which it heard nothing like speech: score 0
+   * (`why: 'nothing like speech heard'`).
+   * Target-free, so a faint devoiced ス still clears it while noise does not. Per language; measured for
+   * Japanese only (right single kana 0.049 and up, noises 0.030 at most); ZIPA hallucinates phones on
+   * noise, so Mandarin has none.
+   */
+  minSpeechMass: number | Record<string, number>;
 }
 
 export const MODEL_DEFAULTS: ModelScorerConfig = {
@@ -80,6 +89,7 @@ export const MODEL_DEFAULTS: ModelScorerConfig = {
   referenceRelief: 0,
   minSpeechFrames: 4,
   minConfidence: { ja: 0.04, zh: 0.12, '*': 0.12 },
+  minSpeechMass: { ja: 0.04 },
 };
 
 /** A phone model, or a function that loads it (called once, on first use). */
@@ -119,7 +129,7 @@ export function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
 
 export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
   const { models: given, load, fallback = createTemplateScorer(), ...overrides } = opts;
-  const cfg: ModelScorerConfig = { ...MODEL_DEFAULTS, ...overrides, minConfidence: mergeFloors(MODEL_DEFAULTS.minConfidence, overrides.minConfidence) };
+  const cfg: ModelScorerConfig = { ...MODEL_DEFAULTS, ...overrides, minConfidence: mergeFloors(MODEL_DEFAULTS.minConfidence, overrides.minConfidence), minSpeechMass: mergeFloors(MODEL_DEFAULTS.minSpeechMass, overrides.minSpeechMass) };
   checkToneMethod(cfg.toneMethod);
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
@@ -241,9 +251,12 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     // a word whose own phones the model is barely sure of anywhere was not heard at all.
     const confidence = unitDetail.reduce((a, d) => a + (d.confidence as number), 0) / Math.max(1, unitDetail.length);
     detail.confidence = confidence;
-    // A single unit is exempt: one devoiced mora (ス said fast) is as faint to the model as noise is.
-    if (units.length > 1 && confidence < confidenceFloor(cfg.minConfidence, lang)) {
-      detail.why = "the target's phones were not heard";
+    // A single unit is exempt from the confidence floor (one devoiced mora, ス said fast, is as faint to the
+    // model as noise is); it has its own, target-free floor instead.
+    detail.speechMass = clip.speechMass;
+    const unheard = units.length > 1 ? confidence < confidenceFloor(cfg.minConfidence, lang) && "the target's phones were not heard" : clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang) && 'nothing like speech heard';
+    if (unheard) {
+      detail.why = unheard;
       total = 0;
     }
     const score = clamp01(total);
@@ -278,6 +291,8 @@ export interface Prepared {
   speechEnd: number;
   /** How many 10 ms frames hold speech (by energy): counted, not the span from the first to the last. */
   speechFrames: number;
+  /** The model's mean non-blank probability over the frames that hold sound (energy). */
+  speechMass: number;
 }
 
 async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
@@ -289,7 +304,18 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
   const grid = gridFor(SR);
   const st = semitoneTrack(pitchTrack(x, SR, grid.hop, frameCount(x.length, grid)));
   const act = activity(x, grid, { pad: 0 });
-  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
+  // Only frames that hold sound count: a breath or click away from a short kana must not dilute it.
+  const frames = act.active.length;
+  let mass = 0;
+  let n = 0;
+  logp.forEach((row, t) => {
+    const sec = model.frameOffset + t * model.frameSeconds - p / SR;
+    if (sec < 0 || sec > x.length / SR) return; // the silence the scorer padded on
+    const f = Math.round((sec * SR - grid.win / 2) / grid.hop);
+    if (f >= 0 && f < frames && act.active[f]) (mass += 1 - Math.exp(row[model.blank]!)), n++;
+  });
+  const speechMass = n ? mass / n : 0;
+  return { speechMass, logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
 }
 
 /**
