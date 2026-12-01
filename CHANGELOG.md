@@ -2,7 +2,7 @@
 
 ## 0.10.0
 
-- `passIfNearest` (template scorer, off by default): also pass an attempt that is closer to the target than to every competitor (`detail.nearest`), whatever its score, given at least `passIfNearestMin` (3) competitors. An encouraging rule for learner apps: a rough but recognisable try passes, another word does not when the app's other words are the competitors; silence and noise are still rejected first. Measured on a lesson of real recordings of a teacher (34 words, every other word as a competitor): the teacher's own clip played through a phone-quality channel passes 100%, another phrase 0%, silence 0%.
+- `passIfNearest` (template scorer, off by default): also pass an attempt that is closer to the target than to every competitor (`detail.nearest`), whatever its score, given at least `passIfNearestMin` (3) competitors. An encouraging rule for learner apps: a rough but recognisable try passes, another word does not when the app's other words are the competitors; silence and unvoiced noise are still rejected first. It overrides the worst-unit cap and the tone gate (a try with one syllable or tone wrong passes if still nearest), and a word outside the competitors can come out nearest by chance (about 1 in N+1), so give it every candidate word. Measured privately on a lesson of real recordings of a teacher (34 words, every other word as a competitor): the teacher's own clip played through a phone-quality channel passes 100%, another phrase 0%, silence 0%.
 
 ## 0.9.3
 

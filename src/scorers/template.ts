@@ -68,10 +68,14 @@ export interface TemplateConfig {
   /**
    * Also pass an attempt that is closer to the target than to every competitor, whatever its score: an
    * encouraging rule for learners (a bad but recognisable try passes; another word does not, provided the
-   * other words are among the competitors). Needs at least `passIfNearestMin` competitors. Off by default
-   * (the score's pass mark alone); silence and noise are rejected before it applies.
+   * other words are among the competitors). It overrides the worst-unit cap and the tone gate: a try with one
+   * syllable or a tone wrong passes if it is still nearest the target, which is the point. A word that is
+   * not among the competitors can come out nearest by chance (about 1 in N+1 with N competitors): give it
+   * all the app's candidate words. Off by default (the score's pass mark alone); silence and unvoiced noise
+   * are rejected before it applies.
    */
   passIfNearest: boolean;
+  /** The fewest competitors `passIfNearest` needs to call an attempt "nearest". */
   passIfNearestMin: number;
   /** Reference segmentation into units: weight of spectral change vs energy (0: energy valleys only), and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
   segChange: number;

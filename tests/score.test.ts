@@ -70,6 +70,8 @@ describe('score', () => {
     expect(r.detail.nearest).toBe(true);
     // Another word (one of the competitors) is not nearest the target: it does not pass.
     expect((await score(mk(B), target, { scorer: kind })).pass).toBe(false);
+    // Silence still fails first.
+    expect((await score({ samples: new Float32Array(16000), sampleRate: 16000 }, target, { scorer: kind })).pass).toBe(false);
     // Too few competitors to judge "nearest": the pass mark alone.
     expect((await score(rough, { reference: mk(A), competitors: [mk(B)] }, { scorer: kind })).pass).toBe(false);
   });
