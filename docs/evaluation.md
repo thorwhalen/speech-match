@@ -112,3 +112,41 @@ zh/voice-up      n=70  AUC 0.998  AUC near-miss NaN  EER 3%  top-1 97%
 
 Joined pinyin (`zúqiú`, standard spelling for a word) was read as one syllable before 0.5, by both scorers; it is now cut into syllables, which gives the default per-syllable tones and units on such targets and makes it stricter on long words (the worst-unit cap now applies to them).
 
+## Results (v0.6 posteriorgram DTW)
+
+`speech-match evaluate <set> --scorer posteriorgram`: the template scorer with its default settings except `warps: [1]` (no vocal-tract warps), on phone posteriors with the blank dropped and each frame renormalised, distance -log of the frames' inner product (floor 1e-4). A small grid (the floor, `rankWeight`, `ratioHi`, `unitHi`) moved nothing by more than a few points either way, so the template's defaults stand. Keeping the blank was clearly worse (Japanese top-1 71% against 86%): CTC frames are mostly blank, and the blank says nothing about which phone it is.
+
+- **Overall**, against the default: pass rates at 0.25 91/0/26 against 74/0/10, at 0.5 98/3/61 against 98/3/60; ROC area 0.997 against 0.998, near-miss ROC area 0.909 against 0.902; the wrong unit found in 90% of near misses (87%); boundaries 24 ms (17 ms).
+- **Japanese**: near misses pass 34% at 0.5 against 52%, for 96% of right words against 97%.
+- **On the other voice** (Mandarin, Taiwan voice against the mainland reference): ROC area 1.000 (default 0.997, model scorer 0.999), near-miss ROC area 0.936 (0.881, 0.920), top-1 99% (94%, 98%); at 0.25 92/0/27 (56/0/7, 83/0/19); at 0.5 100/3/71 (99/4/57, 97/2/46).
+
+```
+scores at tolerance 0.5; pass rates: positive / other word / near miss
+all              n=690  AUC 0.997  AUC near-miss 0.909  EER 2%  top-1 95%  wrong unit found 90% (chance 45%, n=206)  boundary error 24 ms (n=92)
+                 t=0: 65%/0%/6%  t=0.25: 91%/0%/26%  t=0.5: 98%/3%/61%  t=0.75: 100%/14%/86%  t=1: 100%/39%/100%
+ja               n=200  AUC 0.994  AUC near-miss 0.902  EER 4%  top-1 86%  wrong unit found 79% (chance 33%, n=56)  boundary error 20 ms (n=32)
+                 t=0: 75%/1%/14%  t=0.25: 87%/1%/20%  t=0.5: 96%/3%/34%  t=0.75: 100%/10%/66%  t=1: 100%/29%/100%
+ja/clean         n=40  AUC 0.996  AUC near-miss 0.895  EER 1%  top-1 88%  wrong unit found 88% (chance 29%, n=8)
+                 t=0: 75%/1%/13%  t=0.25: 97%/1%/25%  t=0.5: 100%/4%/50%  t=0.75: 100%/11%/75%  t=1: 100%/28%/100%
+ja/noise         n=32  AUC 0.989  AUC near-miss NaN  EER 6%  top-1 78%
+                 t=0: 72%/1%/-  t=0.25: 75%/2%/-  t=0.5: 91%/4%/-  t=0.75: 100%/11%/-  t=1: 100%/30%/-
+ja/spliced       n=64  AUC 0.992  AUC near-miss 0.872  EER 6%  top-1 88%  wrong unit found 77% (chance 33%, n=48)  boundary error 20 ms (n=32)
+                 t=0: 69%/0%/15%  t=0.25: 75%/1%/19%  t=0.5: 88%/2%/31%  t=0.75: 100%/11%/65%  t=1: 100%/32%/100%
+ja/voice-down    n=32  AUC 0.997  AUC near-miss NaN  EER 3%  top-1 94%
+                 t=0: 84%/0%/-  t=0.25: 91%/0%/-  t=0.5: 100%/3%/-  t=0.75: 100%/10%/-  t=1: 100%/28%/-
+ja/voice-up      n=32  AUC 0.993  AUC near-miss NaN  EER 3%  top-1 84%
+                 t=0: 72%/1%/-  t=0.25: 91%/1%/-  t=0.5: 97%/4%/-  t=0.75: 100%/9%/-  t=1: 100%/28%/-
+zh               n=490  AUC 1  AUC near-miss 0.936  EER 1%  top-1 99%  wrong unit found 95% (chance 50%, n=150)  boundary error 26 ms (n=60)
+                 t=0: 60%/0%/3%  t=0.25: 92%/0%/29%  t=0.5: 99%/2%/71%  t=0.75: 100%/16%/94%  t=1: 100%/44%/100%
+zh/clean         n=100  AUC 1  AUC near-miss 0.843  EER 0%  top-1 100%  wrong unit found 80% (chance 50%, n=30)
+                 t=0: 73%/0%/17%  t=0.25: 94%/0%/100%  t=0.5: 100%/2%/100%  t=0.75: 100%/15%/100%  t=1: 100%/42%/100%
+zh/noise         n=70  AUC 0.999  AUC near-miss NaN  EER 1%  top-1 97%
+                 t=0: 50%/0%/-  t=0.25: 83%/0%/-  t=0.5: 99%/3%/-  t=0.75: 100%/18%/-  t=1: 100%/50%/-
+zh/spliced       n=180  AUC 1  AUC near-miss 0.969  EER 0%  top-1 100%  wrong unit found 98% (chance 50%, n=120)  boundary error 26 ms (n=60)
+                 t=0: 38%/0%/0%  t=0.25: 97%/0%/11%  t=0.5: 100%/3%/63%  t=0.75: 100%/16%/93%  t=1: 100%/45%/100%
+zh/voice-down    n=70  AUC 1  AUC near-miss NaN  EER 0%  top-1 100%
+                 t=0: 69%/0%/-  t=0.25: 96%/0%/-  t=0.5: 100%/2%/-  t=0.75: 100%/15%/-  t=1: 100%/43%/-
+zh/voice-up      n=70  AUC 0.999  AUC near-miss NaN  EER 2%  top-1 96%
+                 t=0: 69%/0%/-  t=0.25: 93%/0%/-  t=0.5: 99%/2%/-  t=0.75: 100%/16%/-  t=1: 100%/43%/-
+```
+

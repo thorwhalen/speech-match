@@ -63,7 +63,7 @@ export const MODEL_DEFAULTS: ModelScorerConfig = {
 type ModelSource = PhoneModel | (() => Promise<PhoneModel>);
 
 export interface ModelScorerOptions extends Partial<ModelScorerConfig> {
-  /** Phone model per language. Default: Japanese HuBERT for `ja`, ZIPA for `zh`, loaded on first use. */
+  /** Phone model per language, `*` for any other (used when the language's phone table can be spelled in its vocabulary). Default: Japanese HuBERT for `ja`, ZIPA for `zh`, loaded on first use. */
   models?: Record<string, ModelSource>;
   /** How the default models load (runtime, byte source, progress). */
   load?: LoadOptions;
@@ -89,14 +89,15 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
-    const src = sources[lang];
+    const key = sources[lang] ? lang : '*';
+    const src = sources[key];
     if (!src) return null;
-    if (!loaded.has(lang)) {
+    if (!loaded.has(key)) {
       const p = typeof src === 'function' ? src() : Promise.resolve(src);
-      p.catch(() => loaded.delete(lang)); // a failed download can be retried
-      loaded.set(lang, p);
+      p.catch(() => loaded.delete(key)); // a failed download can be retried
+      loaded.set(key, p);
     }
-    return loaded.get(lang)!;
+    return loaded.get(key)!;
   };
 
   return async (audio, target, { tolerance }) => {
