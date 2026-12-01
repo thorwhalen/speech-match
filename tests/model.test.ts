@@ -210,6 +210,7 @@ describe('createModelScorer (fake model)', () => {
     const r = await score(clip('▁ t s a ɪ'), { text: 'nǐ hǎo', lang: 'zh', reference: clip('') }, { scorer: zh });
     expect(Number.isFinite(r.score)).toBe(true);
     expect(r.pass).toBe(false);
+    expect((r.detail.units as Array<Record<string, unknown>>).every((u) => !('referenceGop' in u))).toBe(true);
   });
 
   it('retries a model that failed to load', async () => {

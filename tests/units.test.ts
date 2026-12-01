@@ -23,6 +23,10 @@ describe('pinyin', () => {
     expect(bt('yìdiǎnr')).toEqual(['yi4', 'dian3']); // erhua: the r stays in the text
     expect(parsePinyin('yìdiǎnr').map((s) => s.text)).toEqual(['yì', 'diǎnr']);
     expect(bt('Xīān')).toEqual(['xi1', 'an1']); // two marks are two syllables, even without the apostrophe
+    expect(bt('jiěr')).toEqual(['jie3']); // erhua on -ie stays one syllable, not ji + er
+    expect(bt('yuèr')).toEqual(['yue4']);
+    expect(bt('shíèr')).toEqual(['shi2', 'er4']); // the vowel-initial cut, when nothing else fits
+    expect(bt('Tiānānmén')).toEqual(['tian1', 'an1', 'men2']);
   });
   it('applies third-tone sandhi and 不/一', () => {
     expect(spokenTones(parsePinyin('nǐ hǎo'))).toEqual([2, 3]);

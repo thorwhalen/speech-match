@@ -111,7 +111,7 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     const flat = toSlots(phones, model);
     if (!flat) {
       const r = await fallback(audio, target, { tolerance });
-      return { ...r, detail: { ...r.detail, scorer: 'fallback', why: `${model.id} cannot spell every phone of the target` } };
+      return { ...r, detail: { ...r.detail, scorer: 'fallback', fallbackReason: `${model.id} cannot spell every phone of the target` } };
     }
     const { slots, unitOf } = flat;
     const clip = await prepare(audio, model);
@@ -141,6 +141,7 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
 
     const unitScale = cfg.unitScale + cfg.unitSpan * tolerance;
     const gops = unitGops(clip.logp, slots, unitOf, specs.length, model, al.score);
+    if (!gops) return empty('too short for the expected phones');
     const unitDetail: Array<Record<string, unknown>> = [];
     const units: Array<UnitScore & { tone?: number; acoustic: number }> = specs.map((s, u) => {
       const nOwn = unitOf.filter((x) => x === u).length;
@@ -271,8 +272,8 @@ function tokensIn(logp: Float32Array[], [a, b]: [number, number], model: PhoneMo
  * phones or none). 0 when the expected phones are what the model hears best; very negative when it hears
  * something else there, or nothing.
  */
-function unitGops(logp: Float32Array[], slots: Slot[], unitOf: number[], n: number, model: PhoneModel, best = ctcAlign(logp, slots, model.blank).score): number[] {
-  if (!Number.isFinite(best)) return Array.from({ length: n }, () => 0); // the phones do not fit these frames: no information
+function unitGops(logp: Float32Array[], slots: Slot[], unitOf: number[], n: number, model: PhoneModel, best = ctcAlign(logp, slots, model.blank).score): number[] | null {
+  if (!Number.isFinite(best)) return null; // the phones do not fit these frames: no information
   return Array.from({ length: n }, (_, u) => {
     const wild = slots.map((sl, i) => (unitOf[i] === u ? { tokens: 'any' as const, optional: true } : sl));
     return Math.min(0, best - ctcAlign(logp, wild, model.blank).score);

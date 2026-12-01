@@ -18,6 +18,8 @@ const MARKED: Record<string, [string, number]> = {};
 for (const [plain, marks] of Object.entries({ a: 'āáǎà', e: 'ēéěè', i: 'īíǐì', o: 'ōóǒò', u: 'ūúǔù', v: 'ǖǘǚǜ' })) {
   [...marks].forEach((m, i) => (MARKED[m] = [plain, i + 1]));
 }
+// Syllabic nasals in interjections (ńg, ň, ḿ): no first-tone form in common use.
+Object.assign(MARKED, { ń: ['n', 2], ň: ['n', 3], ǹ: ['n', 4], ḿ: ['m', 2] });
 
 // The syllable inventory, built from rules (which finals each class of initial takes), not listed by hand.
 // It may admit a few syllables Mandarin lacks; it only has to cut real words where they are cut.
@@ -28,7 +30,10 @@ const SYLLABLES = new Set<string>();
 const addAll = (initials: string[], finals: string[]) => initials.forEach((i) => finals.forEach((f) => SYLLABLES.add(i + f)));
 addAll(['b', 'p', 'm'], [...OPEN.filter((f) => f !== 'ong'), 'i', 'iao', 'ie', 'iu', 'ian', 'in', 'ing', 'u']);
 addAll(['f'], [...OPEN.filter((f) => f !== 'ong'), 'u']);
-addAll(['d', 't', 'n', 'l'], [...OPEN, ...I_ROW.filter((f) => f !== 'iong'), 'u', 'uo', 'ui', 'uan', 'un']);
+addAll(['d', 't', 'n', 'l'], [...OPEN, 'i', 'iao', 'ie', 'ian', 'ing', 'u', 'uo', 'ui', 'uan', 'un']);
+addAll(['d', 'l'], ['ia']);
+addAll(['d', 'n', 'l'], ['iu']);
+addAll(['n', 'l'], ['in', 'iang']);
 addAll(['n', 'l'], ['v', 've', 'ue']);
 addAll(['g', 'k', 'h'], [...OPEN, ...U_ROW]);
 addAll(['j', 'q', 'x'], [...I_ROW, 'u', 'ue', 'uan', 'un']);
@@ -41,10 +46,10 @@ const LONGEST = Math.max(...[...SYLLABLES].map((x) => x.length));
 /**
  * Cut a toneless run into syllables, longest first with backtracking. A syllable that starts with a
  * vowel may only open a run (standard spelling writes an apostrophe before it otherwise: xī'ān, not
- * xian, so `xian` stays one syllable), unless nothing else fits. `marks` (the tone mark on each
+ * xian, so `xian` stays one syllable), unless nothing else fits (`vowelInside: 'never'` forbids even that). `marks` (the tone mark on each
  * character, 0 for none) forbids a syllable with two marks. Null when the run cannot be cut.
  */
-export function splitSyllables(run: string, { marks }: { marks?: readonly number[] } = {}): string[] | null {
+export function splitSyllables(run: string, { marks, vowelInside = 'fallback' }: { marks?: readonly number[]; vowelInside?: 'never' | 'fallback' } = {}): string[] | null {
   const marked = (i: number, n: number) => (marks ? marks.slice(i, i + n).filter(Boolean).length : 0);
   const cut = (vowelInside: boolean) => {
     const go = (i: number): string[] | null => {
@@ -59,7 +64,7 @@ export function splitSyllables(run: string, { marks }: { marks?: readonly number
     };
     return go(0);
   };
-  return cut(false) ?? cut(true);
+  return cut(false) ?? (vowelInside === 'fallback' ? cut(true) : null);
 }
 
 export function parsePinyin(text: string): PinyinSyllable[] {
@@ -85,8 +90,9 @@ export function parsePinyin(text: string): PinyinSyllable[] {
     // the last syllable's text and leaves its base. A bare run stays whole.
     let parts: string[] | null = null;
     if (tones.some(Boolean)) {
-      parts = splitSyllables(base, { marks: tones });
-      if (!parts && base.length > 1 && base.endsWith('r')) parts = splitSyllables(base.slice(0, -1), { marks: tones });
+      // Strict cuts first (with and without an erhua r), then one that lets a vowel open a syllable mid-run.
+      const strict = { marks: tones, vowelInside: 'never' as const };
+      parts = splitSyllables(base, strict) ?? (base.length > 1 && base.endsWith('r') ? splitSyllables(base.slice(0, -1), strict) : null) ?? splitSyllables(base, { marks: tones });
     }
     if (!parts) {
       const tone = digit || tones.filter(Boolean).at(-1) || 5;
