@@ -197,7 +197,8 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
 // Per audio clip and model: its log-probs and pitch, computed once (references and attempts recur, and
 // two scorers with different settings on the same model share the work).
 const prepared = new WeakMap<Audio, Map<string, Promise<Prepared>>>();
-function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
+/** A clip's model log-probabilities and pitch, computed once per clip and model (shared with the posteriorgram scorer). */
+export function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
   let m = prepared.get(audio);
   if (!m) prepared.set(audio, (m = new Map()));
   if (!m.has(model.id)) {
@@ -208,7 +209,7 @@ function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
   return m.get(model.id)!;
 }
 
-interface Prepared {
+export interface Prepared {
   logp: Float32Array[];
   /** Seconds of silence added before the clip. */
   pad: number;

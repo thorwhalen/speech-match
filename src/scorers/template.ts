@@ -8,9 +8,9 @@
  * syllable: against the reference recording when there is one (it already contains the
  * context tone changes), else against textbook shapes.
  */
-import { dtw, type DtwResult } from '../dsp/dtw';
+import { dtw, frameDistance, type DtwResult, type FrameDistance } from '../dsp/dtw';
 import { boundaryCost, segment } from '../dsp/segment';
-import { gridFor, frameCount } from '../dsp/frames';
+import { gridFor, frameCount, type FrameGrid } from '../dsp/frames';
 import { mfcc } from '../dsp/mfcc';
 import { normalise, resample } from '../dsp/resample';
 import { contour, contourDistance, classifyTone, semitoneTrack, TONE_SHAPES } from '../dsp/tone';
@@ -96,6 +96,21 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   unitSlackSpan: 0.2,
 };
 
+/**
+ * The frames the template compares: by default MFCCs; `speech-match/model` passes a model's phone
+ * posteriors instead. Called with the clip resampled and peak-normalised, its 10 ms frame grid,
+ * the speech span (frame indices, inclusive) and a vocal-tract warp; returns one vector per frame of the span.
+ */
+export type Featurizer = (clip: { audio: Audio; samples: Float32Array; sampleRate: number; grid: FrameGrid }, span: { from: number; to: number }, warp: number) => Float64Array[];
+
+/** The two seams of the template method: what a frame is, and how far apart two frames are. */
+export interface TemplateSeams {
+  features?: Featurizer;
+  distance?: FrameDistance;
+}
+
+const mfccFeatures: Featurizer = ({ samples, sampleRate, grid }, { from, to }, warp) => mfcc(samples, sampleRate, grid, { alpha: warp, from, to });
+
 interface Prepared {
   x: Float32Array;
   from: number;
@@ -114,9 +129,12 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const ramp = (v: number, lo: number, hi: number) => clamp01((hi - v) / (hi - lo));
 const median = (a: number[]) => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)] ?? 0;
 
-const cache = new WeakMap<Audio, Map<string, Prepared>>();
+// Per featurizer, per clip: prepared once (references and competitors recur across attempts and scorers).
+const caches = new WeakMap<Featurizer, WeakMap<Audio, Map<string, Prepared>>>();
 
-function prepare(audio: Audio, cfg: TemplateConfig, warps: number[]): Prepared {
+function prepare(audio: Audio, cfg: TemplateConfig, warps: number[], features: Featurizer): Prepared {
+  let cache = caches.get(features);
+  if (!cache) caches.set(features, (cache = new WeakMap()));
   const key = JSON.stringify([cfg.sampleRate, warps]);
   const hit = cache.get(audio)?.get(key);
   if (hit) return hit;
@@ -126,7 +144,7 @@ function prepare(audio: Audio, cfg: TemplateConfig, warps: number[]): Prepared {
   const act = activity(x, grid);
   const frames = frameCount(x.length, grid);
   const feats = new Map<number, Float64Array[]>();
-  for (const a of warps) feats.set(a, act.end >= act.start ? mfcc(x, cfg.sampleRate, grid, { alpha: a, from: act.start, to: act.end }) : []);
+  for (const a of warps) feats.set(a, act.end >= act.start ? features({ audio, samples: x, sampleRate: cfg.sampleRate, grid }, { from: act.start, to: act.end }, a) : []);
   const st = semitoneTrack(pitchTrack(x, cfg.sampleRate, grid.hop, frames));
   const p: Prepared = { x, from: act.start, to: act.end, frames, feats, st, rms: act.rms, hopS: grid.hop / cfg.sampleRate };
   if (!cache.has(audio)) cache.set(audio, new Map());
@@ -135,13 +153,13 @@ function prepare(audio: Audio, cfg: TemplateConfig, warps: number[]): Prepared {
 }
 
 /** Best DTW over warps of `attempt` against one clip: the lowest cost, with its path. */
-function align(attempt: Prepared, clip: Prepared, warps: number[]) {
+function align(attempt: Prepared, clip: Prepared, warps: number[], distance: FrameDistance) {
   const ref = clip.feats.get(1) ?? [...clip.feats.values()][0]!;
   let best: ReturnType<typeof dtw> | null = null;
   for (const a of warps) {
     const f = attempt.feats.get(a)!;
     if (!f.length || !ref.length) continue;
-    const r = dtw(f, ref);
+    const r = dtw(f, ref, { distance });
     if (!best || r.cost < best.cost) best = r;
   }
   return best;
@@ -149,24 +167,25 @@ function align(attempt: Prepared, clip: Prepared, warps: number[]) {
 
 const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
-export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}): Scorer {
+export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { features = mfccFeatures, distance }: TemplateSeams = {}): Scorer {
   const cfg = { ...TEMPLATE_DEFAULTS, ...overrides };
+  const dist = distance ?? frameDistance;
   // The alignment of an attempt with a clip does not depend on the target or the tolerance, so it is
   // computed once per pair (an evaluation scores one attempt against every word, at several tolerances).
   const aligned = new WeakMap<Audio, WeakMap<Audio, ReturnType<typeof align>>>();
   const alignOnce = (attemptAudio: Audio, attempt: Prepared, clipAudio: Audio) => {
     let row = aligned.get(attemptAudio);
     if (!row) aligned.set(attemptAudio, (row = new WeakMap()));
-    if (!row.has(clipAudio)) row.set(clipAudio, align(attempt, prepare(clipAudio, cfg, [1]), cfg.warps));
+    if (!row.has(clipAudio)) row.set(clipAudio, align(attempt, prepare(clipAudio, cfg, [1], features), cfg.warps, dist));
     return row.get(clipAudio)!;
   };
   return (audio, target, { tolerance }) => {
     const refs = asArray(target.reference);
     if (!refs.length) throw new Error('template scorer: the target needs a reference recording (target.reference)');
-    const attempt = prepare(audio, cfg, cfg.warps);
+    const attempt = prepare(audio, cfg, cfg.warps, features);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
-    const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1]), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
+    const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1], features), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
     const { a: best, ref } = toRefs.reduce((b, x) => (x.a.cost < b.a.cost ? x : b));
     const compAligned = asArray(target.competitors)

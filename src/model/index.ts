@@ -9,3 +9,4 @@ export { JA_HUBERT, ZIPA_SMALL, modelUrl } from './specs';
 export { ctcForward, ctcAlign, greedyDecode, type Slot, type Alignment } from './ctc';
 export { japanesePhones, mandarinPhones, type PhoneSlot } from './phones';
 export type { PhoneModel, ModelSpec, OrtLike, OrtSession, FetchBytes } from './types';
+export { createPosteriorgramScorer, POSTERIORGRAM_DEFAULTS, type PosteriorgramOptions } from './posteriorgram';
