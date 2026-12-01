@@ -15,7 +15,7 @@ import { activity } from '../dsp/vad';
 import { pitchTrack } from '../dsp/yin';
 import { contour, semitoneTrack } from '../dsp/tone';
 import { scoreTone, type ToneMethod } from '../dsp/tone-score';
-import { toneOptions } from '../scorers/template';
+import { checkToneMethod, gateOn, toneOptions } from '../scorers/template';
 import { createTemplateScorer } from '../scorers/template';
 import { parsePinyin, spokenTones, unitsOf } from '../units';
 import type { Audio, MatchResult, Scorer, Target, UnitScore } from '../types';
@@ -39,7 +39,7 @@ export interface ModelScorerConfig {
   /** Tone distance (semitones) giving a tone score of 1/e at tolerance 0, and added per unit of tolerance. */
   toneScale: number;
   toneSpan: number;
-  /** As in the template scorer: the tone comparison (`auto`, `contour`, `learned`), and the confidence above which a tone mismatch caps the syllable. */
+  /** As in the template scorer: the tone comparison (`auto`, `contour`, `learned`), and the confidence above which a tone mismatch caps the syllable (default `Infinity`: never). */
   toneMethod: ToneMethod;
   toneGate: number;
   toneGateSlack: number;
@@ -51,6 +51,16 @@ export interface ModelScorerConfig {
    * is forgiven in the attempt, unit by unit. 0 ignores the reference for phones.
    */
   referenceRelief: number;
+  /** Speech (by energy) shorter than this many 10 ms frames is "no speech heard": score 0. Short, since a quick devoiced kana (ス) holds little energy; the confidence floor catches what this lets through. */
+  minSpeechFrames: number;
+  /**
+   * The model's mean confidence in the target's own phones (0..1) below which nothing like the target was
+   * heard: score 0. Goodness of pronunciation alone is relative, so silence or noise, where the model is
+   * unsure of everything, would otherwise pass. Per language (`*` for the rest; a map you pass overrides only
+   * the languages it names): the Japanese model is less sure of fast speech, and much less of noise, than
+   * ZIPA is. Targets of a single unit are exempt (one devoiced mora is as faint as noise).
+   */
+  minConfidence: number | Record<string, number>;
 }
 
 export const MODEL_DEFAULTS: ModelScorerConfig = {
@@ -63,26 +73,40 @@ export const MODEL_DEFAULTS: ModelScorerConfig = {
   toneScale: 1.6,
   toneSpan: 3,
   toneMethod: 'auto',
-  toneGate: 2,
+  toneGate: Infinity,
   toneGateSlack: 0.2,
   passBase: 0.75,
   passSpan: 0.5,
   referenceRelief: 0,
+  minSpeechFrames: 4,
+  minConfidence: { ja: 0.04, zh: 0.12, '*': 0.12 },
 };
 
-type ModelSource = PhoneModel | (() => Promise<PhoneModel>);
+/** A phone model, or a function that loads it (called once, on first use). */
+export type ModelSource = PhoneModel | (() => Promise<PhoneModel>);
 
 export interface ModelScorerOptions extends Partial<ModelScorerConfig> {
   /** Phone model per language, `*` for any other (used when the language's phone table can be spelled in its vocabulary). Default: Japanese HuBERT for `ja`, ZIPA for `zh`, loaded on first use. */
   models?: Record<string, ModelSource>;
   /** How the default models load (runtime, byte source, progress). */
   load?: LoadOptions;
-  /** For targets no model covers. Default: the template scorer. */
+  /** For targets no model covers (another language, text that is not kana or pinyin, a phone the model cannot spell). Default: the template scorer, which needs a reference. Its result says why in `detail.fallbackReason`; if it fails too, the error says why it was called. */
   fallback?: Scorer;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const SR = 16000;
+
+/** Why `unitPhones` gives nothing for a target (null when it does): what a consumer should be told. */
+export function unitPhonesWhy(target: Target, lang: string): string | null {
+  if (!target.text?.trim()) return 'the target has no text (the model scorers score the expected phones of target.text)';
+  if (lang !== 'ja' && lang !== 'zh') return `no phone table for language "${target.lang ?? ''}" (the model scorers know ja and zh)`;
+  const specs = unitsOf(target);
+  const notKana = lang === 'ja' && !/^[\u3041-\u30ff\s]+$/u.test(target.text);
+  if (notKana || specs.some((x) => x.kind === 'word')) return `"${target.text}" is not ${lang === 'ja' ? 'kana' : 'pinyin with tone marks or digits'}`;
+  if (!unitPhones(target, lang)) return `no phones known for some unit of "${target.text}"`;
+  return null;
+}
 
 /** Expected phone slots per unit, or null when the language or a unit is not covered. */
 export function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
@@ -95,7 +119,8 @@ export function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
 
 export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
   const { models: given, load, fallback = createTemplateScorer(), ...overrides } = opts;
-  const cfg: ModelScorerConfig = { ...MODEL_DEFAULTS, ...overrides };
+  const cfg: ModelScorerConfig = { ...MODEL_DEFAULTS, ...overrides, minConfidence: mergeFloors(MODEL_DEFAULTS.minConfidence, overrides.minConfidence) };
+  checkToneMethod(cfg.toneMethod);
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
@@ -114,21 +139,26 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
     const phones = unitPhones(target, lang);
     const modelP = phones ? modelFor(lang) : null;
-    if (!phones || !modelP) {
-      const r = await fallback(audio, target, { tolerance });
-      return { ...r, detail: { ...r.detail, scorer: 'fallback' } };
-    }
+    // Not ours to score: hand over to the fallback, and say why (in the result, or in its error).
+    const handOver = async (reason: string) => {
+      try {
+        const r = await fallback(audio, target, { tolerance });
+        return { ...r, detail: { ...r.detail, scorer: 'fallback', fallbackReason: reason } };
+      } catch (e) {
+        throw new Error(`model scorer: ${reason}; the fallback scorer could not score it either: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    if (!phones) return handOver(unitPhonesWhy(target, lang) ?? 'no phones for the target');
+    if (!modelP) return handOver(`no phone model for language "${lang}"`);
     const model = await modelP;
     const flat = toSlots(phones, model);
-    if (!flat) {
-      const r = await fallback(audio, target, { tolerance });
-      return { ...r, detail: { ...r.detail, scorer: 'fallback', fallbackReason: `${model.id} cannot spell every phone of the target` } };
-    }
+    if (!flat) return handOver(`${model.id} cannot spell every phone of the target`);
     const { slots, unitOf } = flat;
     const clip = await prepare(audio, model);
     const specs = unitsOf(target);
-    const ll = ctcForward(clip.logp, slots, model.blank);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why, scorer: model.id } });
+    if (clip.speechFrames < cfg.minSpeechFrames) return empty('no speech heard');
+    const ll = ctcForward(clip.logp, slots, model.blank);
     if (!Number.isFinite(ll)) return empty('too short for the expected phones');
     const al = ctcAlign(clip.logp, slots, model.blank);
     const heardTokens = greedyDecode(clip.logp, model.blank);
@@ -175,7 +205,8 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
       if (secs[u]) out.span = secs[u]!;
       const expected = phones[u]!.map((p) => p.alts[0]).join(' ');
       const heard = f ? tokensIn(clip.logp, f, model) : '';
-      unitDetail.push({ gop: raw, ...(refGops ? { referenceGop: refGops[u] } : {}), expected, heard });
+      unitDetail.push({ confidence: phoneConfidence(clip.logp, al.spans, slots, unitOf, u), gop: raw, ...(refGops ? { referenceGop: refGops[u] } : {}), expected, heard });
+      out.phones = { expected, heard };
       if (!isZh) {
         out.expected = expected;
         out.heard = heard;
@@ -190,7 +221,7 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
           out.expected = `tone ${expectedTone}`;
           out.heard = `tone ${t.heard}`;
           out.score = clamp01((1 - cfg.toneInUnit) * acoustic + cfg.toneInUnit * t.score);
-          if (t.heard !== (expectedTones[u] ?? s.tone) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
+          if (t.heard !== (expectedTones[u] ?? s.tone) && gateOn(cfg.toneGate) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
         }
       }
       return out;
@@ -205,6 +236,15 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
       const worst = Math.min(...units.map((u) => u.score));
       detail.worstUnit = worst;
       total = Math.min(total, worst + cfg.unitSlack + cfg.unitSlackSpan * tolerance);
+    }
+    // Relative goodness cannot tell silence or noise from speech (the model is unsure of every phone there):
+    // a word whose own phones the model is barely sure of anywhere was not heard at all.
+    const confidence = unitDetail.reduce((a, d) => a + (d.confidence as number), 0) / Math.max(1, unitDetail.length);
+    detail.confidence = confidence;
+    // A single unit is exempt: one devoiced mora (ス said fast) is as faint to the model as noise is.
+    if (units.length > 1 && confidence < confidenceFloor(cfg.minConfidence, lang)) {
+      detail.why = "the target's phones were not heard";
+      total = 0;
     }
     const score = clamp01(total);
     return { score, pass: score >= cfg.passBase - cfg.passSpan * tolerance, units: units.map(({ tone: _t, acoustic: _a, ...u }) => u), detail };
@@ -236,6 +276,8 @@ export interface Prepared {
   hopS: number;
   /** End of the speech (energy, no padding), seconds: where the last unit ends (CTC stops it at its last phone spike). */
   speechEnd: number;
+  /** How many 10 ms frames hold speech (by energy): counted, not the span from the first to the last. */
+  speechFrames: number;
 }
 
 async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
@@ -247,7 +289,7 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
   const grid = gridFor(SR);
   const st = semitoneTrack(pitchTrack(x, SR, grid.hop, frameCount(x.length, grid)));
   const act = activity(x, grid, { pad: 0 });
-  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR };
+  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
 }
 
 /**
@@ -311,4 +353,33 @@ function referenceContours(ref: Prepared, slots: Slot[], unitOf: number[], n: nu
     const to = model.frameOffset + f[1] * model.frameSeconds - ref.pad;
     return contour(ref.st, Math.floor(from / ref.hopS), Math.ceil(to / ref.hopS));
   });
+}
+
+/** How sure the model is of the unit's own phones where the alignment put them: the mean probability of the expected token over those frames (0..1). */
+function phoneConfidence(logp: Float32Array[], spans: Array<[number, number] | null>, slots: Slot[], unitOf: number[], u: number): number {
+  let sum = 0;
+  let n = 0;
+  slots.forEach((sl, i) => {
+    const sp = spans[i];
+    if (unitOf[i] !== u || !sp || sl.tokens === 'any') return;
+    for (let t = sp[0]; t < sp[1]; t++) {
+      let best = 0;
+      for (const tok of sl.tokens) best = Math.max(best, Math.exp(logp[t]![tok]!));
+      sum += best;
+      n++;
+    }
+  });
+  return n ? sum / n : 0;
+}
+
+/** Override floors on top of the defaults: a number replaces them all, a map only the languages it names. */
+export function mergeFloors(base: number | Record<string, number>, over: number | Record<string, number> | undefined): number | Record<string, number> {
+  if (over === undefined) return base;
+  if (typeof over === 'number' || typeof base === 'number') return over;
+  return { ...base, ...over };
+}
+
+/** The confidence floor for a language from a number or a per-language map (`*` for the rest; 0 when neither). */
+export function confidenceFloor(min: number | Record<string, number>, lang: string): number {
+  return typeof min === 'number' ? min : (min[lang] ?? min['*'] ?? 0);
 }

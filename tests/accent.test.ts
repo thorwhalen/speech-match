@@ -75,14 +75,32 @@ describe('createAccentScorer (fake model)', () => {
     expect(r.phones.every((p) => Number.isFinite(p.percentile))).toBe(true);
   });
 
-  it('with no statistics for the model, there is nothing to place the phones among: null', async () => {
+  it('with no statistics for the model, there is nothing to place the phones among: unscored, with the reason', async () => {
     const a = createAccentScorer({ models: { ja: model }, native: { 'some-other-model': nativeStats } });
-    expect(await a(clip('m e r o N'), melon)).toBeNull();
+    const r = await a(clip('m e r o N'), melon);
+    expect(r.score).toBeNaN();
+    expect(r.detail.why).toMatch('no native statistics');
   });
 
-  it('returns null when the language or a phone cannot be scored', async () => {
-    expect(await accent(clip('r e'), { text: 'レヴュー', lang: 'ja' })).toBeNull();
-    expect(await accent(clip('n i'), { text: 'nǐ', lang: 'zh' })).toBeNull();
+  it('says why when the language or a phone cannot be scored', async () => {
+    const why = async (text: string, lang: string) => (await accent(clip('r e'), { text, lang })).detail.why;
+    expect(await why('レヴュー', 'ja')).toMatch('cannot spell');
+    expect(await why('nǐ', 'zh')).toMatch('no phone model for language "zh"');
+    expect(await why('bonjour', 'fr')).toMatch('no phone table for language "fr"');
+    expect(await why('kamera', 'ja')).toMatch('not kana');
+  });
+
+  it('silence or a sound unlike the target scores 0, with the reason', async () => {
+    const silent = await accent({ samples: new Float32Array(16000), sampleRate: 16000 }, melon);
+    expect([silent.score, silent.detail.why]).toEqual([0, 'no speech heard']);
+    const unsure = createAccentScorer({ models: { ja: model }, native: { 'fake-accent': nativeStats }, minConfidence: 0.95 }); // the fake model is 0.9 sure
+    expect((await unsure(clip('m e r o N'), melon)).detail.why).toBe("the target's phones were not heard");
+  });
+
+  it('units carry their kind and span, like score() units', async () => {
+    const r = await accent(clip('m e r o N'), melon);
+    expect(r.units.map((u) => u.kind)).toEqual(['mora', 'mora', 'mora']);
+    expect(r.units.every((u) => u.span && u.span[1] > u.span[0])).toBe(true);
   });
 });
 

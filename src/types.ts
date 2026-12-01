@@ -39,6 +39,8 @@ export interface UnitScore {
   heard?: string;
   /** Where the unit is in the ATTEMPT, seconds from its start, when the scorer can align it. */
   span?: [number, number];
+  /** The unit's phones, expected and heard, when the scorer listens for phones (the model scorer). For Mandarin, `expected`/`heard` above are the tones and these are the sounds. */
+  phones?: { expected: string; heard: string };
 }
 
 export interface MatchResult {

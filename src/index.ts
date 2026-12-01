@@ -6,6 +6,8 @@
  */
 export { score, DEFAULT_TOLERANCE, type ScoreArgs } from './score';
 export { adaptTolerance, type AdaptOptions, type AdaptRecord } from './adapt';
-export { createTemplateScorer, TEMPLATE_DEFAULTS, type TemplateConfig } from './scorers';
+export { createTemplateScorer, TEMPLATE_DEFAULTS, type TemplateConfig, type TemplateSeams, type Featurizer } from './scorers';
+export type { FrameDistance } from './dsp/dtw';
+export type { ToneMethod } from './dsp/tone-score';
 export { unitsOf, parsePinyin, parseMorae, spokenTones } from './units';
 export type { Audio, MatchResult, Scorer, ScoreOptions, Target, UnitScore } from './types';

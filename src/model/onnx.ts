@@ -26,8 +26,8 @@ const CACHE_NAME = 'speech-match-models';
 /** Node (not a browser, and not a web worker): checked before anything is downloaded. */
 const isNode = () => typeof (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node === 'string' && typeof (globalThis as { window?: unknown }).window === 'undefined' && typeof (globalThis as { importScripts?: unknown }).importScripts === 'undefined';
 
-/** Reads a response body, reporting progress. */
-async function readBody(res: Response, total: number, onProgress?: (l: number, t: number) => void): Promise<Uint8Array> {
+/** Reads a response body, reporting progress as it arrives (shared by the browser and Node byte sources). */
+export async function readBody(res: Response, total: number, onProgress?: (l: number, t: number) => void): Promise<Uint8Array> {
   if (!res.ok) throw new Error(`model download failed: HTTP ${res.status} ${res.statusText} for ${res.url}`);
   if (!res.body || !onProgress) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader();

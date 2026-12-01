@@ -47,7 +47,7 @@ export interface TemplateConfig {
   toneSpan: number;
   /** How a syllable's tone is compared: `contour` (hand-tuned contour distance), `learned` (tone models trained on synthetic voices), or `auto` (contour against a reference, learned without one); see `scoreTone`. */
   toneMethod: ToneMethod;
-  /** When the tone comparison is at least this confident (0..1), the syllable's score is capped at its tone score + `toneGateSlack`, so a clear tone error can fail the word. Above 1: never. */
+  /** When the tone comparison is at least this confident (0..1) that the tone is wrong, the syllable's score is capped at its tone score + `toneGateSlack`, so a clear tone error can fail the word. Default `Infinity`: never. */
   toneGate: number;
   toneGateSlack: number;
   /** Pass mark = passBase - passSpan * tolerance. */
@@ -88,7 +88,7 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   toneScale: 1.6,
   toneSpan: 3,
   toneMethod: 'auto',
-  toneGate: 2,
+  toneGate: Infinity,
   toneGateSlack: 0.2,
   passBase: 0.75,
   passSpan: 0.5,
@@ -178,6 +178,7 @@ const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Arra
 
 export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { features = mfccFeatures, distance }: TemplateSeams = {}): Scorer {
   const cfg = { ...TEMPLATE_DEFAULTS, ...overrides };
+  checkToneMethod(cfg.toneMethod);
   const dist = distance ?? frameDistance;
   // The alignment of an attempt with a clip does not depend on the target or the tolerance, so it is
   // computed once per pair (an evaluation scores one attempt against every word, at several tolerances).
@@ -235,6 +236,15 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 }
 
 type UnitOut = UnitScore & { detailTone?: number };
+
+/** A tone gate is on only for a finite number (a config that went through JSON turns Infinity into null). */
+export const gateOn = (g: unknown): g is number => typeof g === 'number' && Number.isFinite(g);
+
+const TONE_METHODS: readonly ToneMethod[] = ['auto', 'contour', 'learned'];
+/** Throws on a `toneMethod` the scorers do not know (a typo would otherwise silently mean `contour`). */
+export function checkToneMethod(m: string): void {
+  if (!TONE_METHODS.includes(m as ToneMethod)) throw new Error(`toneMethod must be one of ${TONE_METHODS.join(', ')}; got "${m}"`);
+}
 
 /** The tone settings of a scorer config, as `scoreTone` takes them. */
 export const toneOptions = (cfg: { toneMethod: ToneMethod; toneScale: number; toneSpan: number }, tolerance: number): ToneScoreOptions => ({ method: cfg.toneMethod, scale: cfg.toneScale, span: cfg.toneSpan, tolerance });
@@ -348,7 +358,7 @@ function unitScores(
         out.heard = `tone ${t.heard}`;
         out.score = clamp01((1 - cfg.toneInUnit) * local + cfg.toneInUnit * t.score);
         // A confident tone mismatch can bound the syllable (and, through the worst-unit cap, the word).
-        if (t.heard !== (expectedTones[u] ?? s.tone) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
+        if (t.heard !== (expectedTones[u] ?? s.tone) && gateOn(cfg.toneGate) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
       }
     }
     return out;

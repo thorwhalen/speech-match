@@ -1,7 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
+From an adversarial review of 0.5-0.8.1 as a consumer meets it:
+
+- The model scorer no longer passes silence, a blip or noise (Mandarin passed all three): under 40 ms of speech scores 0 with `why: 'no speech heard'`, and a word whose own phones the model is barely sure of anywhere scores 0 with `why: "the target's phones were not heard"` (`minSpeechFrames` counts frames of sound; `minConfidence` is per language, a map you pass overrides only the languages it names, and single-unit targets are exempt). On the evaluation set right words pass as before (Japanese 85%, Mandarin 97% at 0.5).
+- **Changed:** `createAccentScorer()` always returns a result: `score` NaN and `detail.why` when it cannot score (language, text, a phone the model cannot spell, no native statistics), 0 with a `why` for no speech or nothing like the target; it no longer returns `null`. Its `units` carry `kind` and `span` like `score()` units. `createAccentScorerNode()` in `speech-match/node`.
+- When the model scorer hands a target to its fallback it says why (`detail.fallbackReason`), and if the fallback fails, the error names the reason instead of only "needs a reference recording".
+- Units from the model scorer carry `phones: { expected, heard }` (for Mandarin, `expected`/`heard` stay the tones).
+- `toneGate` is off by default as `Infinity` (was 2; a non-number, such as Infinity after JSON, is off too); an unknown `toneMethod` throws.
+- Types exported: `TemplateSeams`, `Featurizer`, `FrameDistance`, `ToneMethod` (root); `ModelSource`, `AccentScorer` (model).
+- CLI: `score --scorer model` (and `posteriorgram`, which falls back to it) needs no reference file; an unknown `--scorer` fails before the set is loaded.
+- Node model downloads report progress as they arrive (they reported once, at the end).
+- README examples now run as written (imports, `await`).
 - CI: a `browser-smoke` workflow runs the browser smoke test in headless Chromium weekly, by hand, and on pull requests that touch the library or the smoke test (model and browser cached). The smoke script gains `--fetch-models` and `--no-verdict`; without a speech clip (Linux) it runs every check but the right/wrong verdict on a synthesised stand-in.
 
 ## 0.8.1
@@ -25,7 +36,7 @@
 
 - `createPosteriorgramScorer()` in `speech-match/model`: the default's DTW method on the phone models' posteriors (blank dropped, renormalised) instead of MFCCs; needs a reference, any language, no text needed; falls back to the model-backed scorer without a reference. On the evaluation set: best of the three on a voice unlike the reference's, and strictest on near misses at a given pass rate; weaker than the default at telling Japanese words apart (top-1 86% against 96%). Its no-competitor cost curve is recalibrated for the posterior distance (`POSTERIORGRAM_DEFAULTS`).
 - `createTemplateScorer(config, { features, distance })`: the template's frame features and DTW frame distance are now seams (defaults unchanged: MFCCs, Euclidean); `dtw()` takes a `distance`.
-- `createModelScorer`'s `models` accepts `*` for any language; CLI `--scorer posteriorgram`; `speech-match/node` adds `createPosteriorgramScorerNode`.
+- `createModelScorer`'s `models` accepts `*`, the model for a language without its own entry (only languages with a phone table, ja and zh, can be scored this way; the posteriorgram scorer, which needs no text, uses `*` for any language); CLI `--scorer posteriorgram`; `speech-match/node` adds `createPosteriorgramScorerNode`.
 
 ## 0.5.0
 
