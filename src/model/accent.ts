@@ -13,7 +13,7 @@
 import { ctcAlign, greedyDecode, type Slot } from './ctc';
 import { loadPhoneModel, type LoadOptions } from './onnx';
 import { NATIVE_GOP } from './native-gop';
-import { confidenceFloor, mergeFloors, MODEL_DEFAULTS, prepare, toSlots, unitPhones, unitPhonesWhy } from './scorer';
+import { clipVoiced, confidenceFloor, mergeFloors, MODEL_DEFAULTS, type Prepared, prepare, toSlots, unitPhones, unitPhonesWhy } from './scorer';
 import { JA_HUBERT, ZIPA_SMALL } from './specs';
 import type { PhoneModel } from './types';
 import { contour } from '../dsp/tone';
@@ -127,7 +127,8 @@ interface Measured {
   speechFrames: number;
   confidence: number;
   speechMass: number;
-  voiced: number;
+  /** The prepared clip, for measures taken only when a floor asks for them (voicing). */
+  clip: Prepared;
 }
 
 /** The rendition measured, or why it cannot be. */
@@ -159,7 +160,7 @@ async function measure(audio: Audio, target: Target, model: PhoneModel): Promise
     out.push({ unit: u, phone: p.alts[0]!, optional: !!p.optional, gop: gops[i]!, frames: sp, span: sp ? [at(sp[0]), at(sp[1])] : null });
   });
   const units = unitsOf(target);
-  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: meanOfUnitMeans(perUnit, units.length), speechMass: clip.speechMass, voiced: clip.voiced };
+  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: meanOfUnitMeans(perUnit, units.length), speechMass: clip.speechMass, clip };
 }
 
 /** As the model scorer measures it: each unit's mean confidence over its own frames, averaged over the units (0 for a unit with no frames). */
@@ -250,7 +251,7 @@ export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
     const unheard =
       m.units.length > 1
         ? m.confidence < confidenceFloor(minConfidence, lang) && "the target's phones were not heard"
-        : (m.speechMass < confidenceFloor(minSpeechMass, lang) && 'nothing like speech heard') || (m.voiced < confidenceFloor(minVoiced, lang) && 'no voice heard');
+        : (m.speechMass < confidenceFloor(minSpeechMass, lang) && 'nothing like speech heard') || (confidenceFloor(minVoiced, lang) > 0 && clipVoiced(m.clip) < confidenceFloor(minVoiced, lang) && 'no voice heard');
     if (unheard) return { ...unscored(unheard), score: 0 };
     const place = (key: string, pooled: string, value: number) => {
       const own = given[key] ?? given[pooled];

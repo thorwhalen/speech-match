@@ -76,7 +76,7 @@ export interface ModelScorerConfig {
    * was heard: score 0 with `why: 'no voice heard'`. Per language; Mandarin only, where every syllable has
    * a voiced vowel: measured on single syllables cut from the evaluation set, 0.50 and up, against noises
    * at 0.089 at most (ZIPA hears phones in noise, so `minSpeechMass` cannot serve there). Not Japanese,
-   * where one kana may be fully devoiced.
+   * where one kana may be fully devoiced. A bare number applies to every language, Japanese included.
    */
   minVoiced: number | Record<string, number>;
 }
@@ -273,8 +273,7 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     const unheard =
       units.length > 1
         ? confidence < confidenceFloor(cfg.minConfidence, lang) && "the target's phones were not heard"
-        : (clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang) && 'nothing like speech heard') || (clip.voiced < confidenceFloor(cfg.minVoiced, lang) && 'no voice heard');
-    detail.voiced = clip.voiced;
+        : (clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang) && 'nothing like speech heard') || voiceMissing(clip, confidenceFloor(cfg.minVoiced, lang), detail);
     if (unheard) {
       detail.why = unheard;
       total = 0;
@@ -313,8 +312,9 @@ export interface Prepared {
   speechFrames: number;
   /** The model's mean non-blank probability over the frames that hold sound (energy). */
   speechMass: number;
-  /** The voiced share of the frames that hold sound (`voicedShare`). */
-  voiced: number;
+  /** The clip (16 kHz, peak-normalised) and its sounding frames, for measures taken only when needed (voicing). */
+  x: Float32Array;
+  active: Uint8Array;
 }
 
 async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
@@ -337,7 +337,7 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
     if (f >= 0 && f < frames && act.active[f]) (mass += 1 - Math.exp(row[model.blank]!)), n++;
   });
   const speechMass = n ? mass / n : 0;
-  return { speechMass, voiced: voicedShare(x, SR, act.active), logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
+  return { speechMass, x, active: act.active, logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
 }
 
 /**
@@ -430,4 +430,19 @@ export function mergeFloors(base: number | Record<string, number>, over: number 
 /** The confidence floor for a language from a number or a per-language map (`*` for the rest; 0 when neither). */
 export function confidenceFloor(min: number | Record<string, number>, lang: string): number {
   return typeof min === 'number' ? min : (min[lang] ?? min['*'] ?? 0);
+}
+
+const voicedCache = new WeakMap<Prepared, number>();
+/** The clip's voiced share (`voicedShare`), computed once and only when a floor asks for it. */
+export function clipVoiced(clip: Prepared): number {
+  if (!voicedCache.has(clip)) voicedCache.set(clip, voicedShare(clip.x, SR, clip.active));
+  return voicedCache.get(clip)!;
+}
+
+/** 'no voice heard' when there is a voice floor and the clip falls under it (its share goes in `detail.voiced`). */
+function voiceMissing(clip: Prepared, floor: number, detail: Record<string, unknown>): string | false {
+  if (floor <= 0) return false;
+  const voiced = clipVoiced(clip);
+  detail.voiced = voiced;
+  return voiced < floor && 'no voice heard';
 }

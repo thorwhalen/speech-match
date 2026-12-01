@@ -103,6 +103,21 @@ describe('createAccentScorer (fake model)', () => {
     expect([r.score, r.detail.why]).toEqual([0, 'nothing like speech heard']);
   });
 
+  it('a single Mandarin syllable on noise has no voice; Japanese single kana are never voice-gated; a 0 floor turns it off', async () => {
+    const { seededRandom } = await import('../src/eval/degrade');
+    const rnd = seededRandom(4);
+    const noise = () => ({ samples: Float32Array.from({ length: 16000 + 777 }, () => (rnd() - 0.5) * 0.4), sampleRate: 16000 });
+    const zhModel = fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-accent-zh-voice@0');
+    const stats = { 'fake-accent-zh-voice': { ...nativeStats, 'tone *': nativeStats['*'] } };
+    const zh = createAccentScorer({ models: { zh: zhModel }, native: stats, minSpeechFrames: 0 });
+    const r = await zh(noise(), { text: 'mā', lang: 'zh' });
+    expect([r.score, r.detail.why]).toEqual([0, 'no voice heard']);
+    const off = createAccentScorer({ models: { zh: zhModel }, native: stats, minSpeechFrames: 0, minVoiced: { zh: 0 } });
+    expect((await off(noise(), { text: 'mā', lang: 'zh' })).detail.why).not.toBe('no voice heard');
+    const ja = createAccentScorer({ models: { ja: model }, native: { 'fake-accent': nativeStats }, minSpeechFrames: 0, minSpeechMass: { ja: 0 } });
+    expect((await ja(noise(), { text: 'カ', lang: 'ja' })).detail.why).not.toBe('no voice heard');
+  });
+
   it('units carry their kind and span, like score() units', async () => {
     const r = await accent(clip('m e r o N'), melon);
     expect(r.units.map((u) => u.kind)).toEqual(['mora', 'mora', 'mora']);

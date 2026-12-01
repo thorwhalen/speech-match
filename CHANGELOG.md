@@ -2,7 +2,7 @@
 
 ## 0.9.3
 
-- Single Mandarin syllables are gated against noise (#21): the model scorer (and the accent scorer) require a voice on single-unit targets, `minVoiced` (`{ zh: 0.25 }`), the voiced share of the sounding frames, now shared with the template scorer's gate (`src/dsp/voicing.ts`). Every Mandarin syllable has a voiced vowel; measured on 120 single syllables cut from the evaluation set (0.50 and up) against white, brown, pink, breath-like noise and 60 Hz hum (0.089 at most): all 50 noise cases are rejected and no right syllable is gated. ZIPA hears phones in noise, which is why the Japanese floor (`minSpeechMass`) cannot serve here. Not Japanese, where one kana may be fully devoiced.
+- Single Mandarin syllables are gated against noise (#21): the model scorer (and the accent scorer) require a voice on single-unit targets, `minVoiced` (`{ zh: 0.25 }`), the voiced share of the sounding frames, now shared with the template scorer's gate (`src/dsp/voicing.ts`). Every Mandarin syllable has a voiced vowel; measured on 120 single syllables cut from the evaluation set (0.50 and up) against white, brown, pink, breath-like noise and 60 Hz hum (0.089 at most): all 50 noise cases are rejected and no right syllable is gated. ZIPA hears phones in noise, which is why the Japanese floor (`minSpeechMass`) cannot serve here. Not Japanese, where one kana may be fully devoiced (a bare number for `minVoiced` would apply to every language). The share is measured only when a floor asks for it, and reported in `detail.voiced` then.
 
 ## 0.9.2
 
