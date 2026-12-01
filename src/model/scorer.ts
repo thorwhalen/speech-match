@@ -1,0 +1,287 @@
+/**
+ * The model-backed scorer: a phone recogniser (CTC) scores the target's own phone sequence, unit by
+ * unit, in the manner of segmentation-free goodness of pronunciation: a unit's score is how much
+ * likelihood the attempt loses when that unit must be the expected phones rather than anything at
+ * all (including nothing, so a dropped ン or ッ costs as much as a wrong one). It needs no
+ * reference recording and no competitors, so it is speaker-independent; the units' spans come from
+ * the best CTC alignment. Mandarin tones come from the pitch (the phone model has no tones),
+ * against the reference's contour over the same syllable when a reference is given, else against
+ * textbook shapes. Targets without a model for their language (or without text) go to `fallback`,
+ * the template scorer by default.
+ */
+import { resample, normalise } from '../dsp/resample';
+import { gridFor, frameCount } from '../dsp/frames';
+import { pitchTrack } from '../dsp/yin';
+import { classifyTone, contour, contourDistance, semitoneTrack, TONE_SHAPES } from '../dsp/tone';
+import { createTemplateScorer } from '../scorers/template';
+import { parsePinyin, spokenTones, unitsOf } from '../units';
+import type { Audio, MatchResult, Scorer, Target, UnitScore } from '../types';
+import { ctcAlign, ctcForward, greedyDecode, type Slot } from './ctc';
+import { loadPhoneModel, type LoadOptions } from './onnx';
+import { japanesePhones, mandarinPhones, type PhoneSlot } from './phones';
+import { JA_HUBERT, ZIPA_SMALL } from './specs';
+import type { PhoneModel } from './types';
+
+export interface ModelScorerConfig {
+  /** Nats lost per phone that give a unit score of 1/e, at tolerance 0 ... */
+  unitScale: number;
+  /** ... and added per unit of tolerance. */
+  unitSpan: number;
+  /** A word is capped at its worst unit + slack (+ slackSpan * tolerance): one wrong unit fails it. */
+  unitSlack: number;
+  unitSlackSpan: number;
+  /** Mandarin: weight of the tone score in a syllable's score and in the word's. */
+  toneInUnit: number;
+  toneWeight: number;
+  /** Tone distance (semitones) giving a tone score of 1/e at tolerance 0, and added per unit of tolerance. */
+  toneScale: number;
+  toneSpan: number;
+  /** Pass mark = passBase - passSpan * tolerance. */
+  passBase: number;
+  passSpan: number;
+  /**
+   * 0..1: how much of what the model loses on the REFERENCE (a correct rendition it partly mishears)
+   * is forgiven in the attempt, unit by unit. 0 ignores the reference for phones.
+   */
+  referenceRelief: number;
+}
+
+export const MODEL_DEFAULTS: ModelScorerConfig = {
+  unitScale: 1,
+  unitSpan: 3.5,
+  unitSlack: 0.2,
+  unitSlackSpan: 0.2,
+  toneInUnit: 0.4,
+  toneWeight: 0.35,
+  toneScale: 1.6,
+  toneSpan: 3,
+  passBase: 0.75,
+  passSpan: 0.5,
+  referenceRelief: 0,
+};
+
+type ModelSource = PhoneModel | (() => Promise<PhoneModel>);
+
+export interface ModelScorerOptions extends Partial<ModelScorerConfig> {
+  /** Phone model per language. Default: Japanese HuBERT for `ja`, ZIPA for `zh`, loaded on first use. */
+  models?: Record<string, ModelSource>;
+  /** How the default models load (runtime, byte source, progress). */
+  load?: LoadOptions;
+  /** For targets no model covers. Default: the template scorer. */
+  fallback?: Scorer;
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const SR = 16000;
+
+/** Expected phone slots per unit, or null when the language or a unit is not covered. */
+function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
+  const specs = unitsOf(target);
+  if (!specs.length || specs.some((s) => s.kind === 'word')) return null;
+  const per = lang === 'ja' ? japanesePhones(specs.map((s) => s.label)) : lang === 'zh' ? parsePinyin(target.text ?? '').map((s) => mandarinPhones(s.base)) : null;
+  if (!per || per.length !== specs.length || per.some((p) => !p || !p.length)) return null;
+  return per as PhoneSlot[][];
+}
+
+export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
+  const { models: given, load, fallback = createTemplateScorer(), ...overrides } = opts;
+  const cfg: ModelScorerConfig = { ...MODEL_DEFAULTS, ...overrides };
+  const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
+  const loaded = new Map<string, Promise<PhoneModel>>();
+  const modelFor = (lang: string) => {
+    const src = sources[lang];
+    if (!src) return null;
+    if (!loaded.has(lang)) {
+      const p = typeof src === 'function' ? src() : Promise.resolve(src);
+      p.catch(() => loaded.delete(lang)); // a failed download can be retried
+      loaded.set(lang, p);
+    }
+    return loaded.get(lang)!;
+  };
+
+  return async (audio, target, { tolerance }) => {
+    const lang = (target.lang ?? '').toLowerCase().split('-')[0]!;
+    const phones = unitPhones(target, lang);
+    const modelP = phones ? modelFor(lang) : null;
+    if (!phones || !modelP) {
+      const r = await fallback(audio, target, { tolerance });
+      return { ...r, detail: { ...r.detail, scorer: 'fallback' } };
+    }
+    const model = await modelP;
+    const clip = await prepare(audio, model);
+    const specs = unitsOf(target);
+    const { slots, unitOf } = toSlots(phones, model, lang);
+    const ll = ctcForward(clip.logp, slots, model.blank);
+    const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why, scorer: model.id } });
+    if (!Number.isFinite(ll)) return empty('too short for the expected phones');
+    const al = ctcAlign(clip.logp, slots, model.blank);
+    const heardTokens = greedyDecode(clip.logp, model.blank);
+    // CTC puts each phone on a spike, often early, with blanks after it; a unit therefore runs from its
+    // first phone's spike to the next unit's first spike (the last one to its own last frame).
+    const own = specs.map((_, u) => framesOf(al.spans, unitOf, u));
+    const spanFrames = own.map((f, u) => {
+      if (!f) return null;
+      const next = own.slice(u + 1).find((g) => g);
+      return [f[0], next ? next[0] : f[1]] as [number, number];
+    });
+
+    // Tones (Mandarin): expected tones with sandhi; the reference's contour over the same syllable when there is one.
+    const isZh = lang === 'zh';
+    const syls = isZh ? parsePinyin(target.text ?? '') : [];
+    const expectedTones = isZh ? spokenTones(syls, target.hanzi) : [];
+    const refs = target.reference === undefined ? [] : Array.isArray(target.reference) ? target.reference : [target.reference];
+    const ref = refs.length ? await prepare(refs[0]!, model) : null;
+    const refContours = isZh && ref ? referenceContours(ref, slots, unitOf, specs.length, model) : [];
+    const refGops = ref && cfg.referenceRelief > 0 ? unitGops(ref.logp, slots, unitOf, specs.length, model) : null;
+
+    const unitScale = cfg.unitScale + cfg.unitSpan * tolerance;
+    const gops = unitGops(clip.logp, slots, unitOf, specs.length, model, al.score);
+    const unitDetail: Array<Record<string, unknown>> = [];
+    const units: Array<UnitScore & { tone?: number; acoustic: number }> = specs.map((s, u) => {
+      const nOwn = unitOf.filter((x) => x === u).length;
+      const raw = gops[u]!;
+      const gop = Math.min(0, raw - cfg.referenceRelief * (refGops?.[u] ?? 0));
+      const acoustic = clamp01(Math.exp(gop / (nOwn * unitScale)));
+      const f = spanFrames[u];
+      const out: UnitScore & { tone?: number; acoustic: number } = { label: s.label, kind: s.kind, score: acoustic, acoustic };
+      if (f) {
+        const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
+        out.span = [at(f[0]), at(f[1])];
+      }
+      const expected = phones[u]!.map((p) => p.alts[0]).join(' ');
+      const heard = f ? tokensIn(clip.logp, f, model) : '';
+      unitDetail.push({ gop: raw, ...(refGops ? { referenceGop: refGops[u] } : {}), expected, heard });
+      if (!isZh) {
+        out.expected = expected;
+        out.heard = heard;
+      }
+      if (isZh && s.tone && s.tone <= 4 && out.span) {
+        const att = contour(clip.st, Math.floor(out.span[0] / clip.hopS), Math.ceil(out.span[1] / clip.hopS));
+        const exp = TONE_SHAPES[expectedTones[u] ?? s.tone];
+        const refC = refContours[u];
+        if (att) {
+          const dist = refC ? contourDistance(att, refC) : exp ? contourDistance(att.map((v) => v - att.reduce((p, q) => p + q, 0) / att.length), exp) : null;
+          if (dist !== null) {
+            const ts = clamp01(Math.exp(-dist / (cfg.toneScale + cfg.toneSpan * tolerance)));
+            out.tone = ts;
+            out.expected = `tone ${expectedTones[u] ?? s.tone}`;
+            out.heard = `tone ${classifyTone(att).tone}`;
+            out.score = clamp01((1 - cfg.toneInUnit) * acoustic + cfg.toneInUnit * ts);
+          }
+        }
+      }
+      return out;
+    });
+    const acoustic = units.reduce((a, u) => a + u.acoustic, 0) / units.length;
+    const tones = units.filter((u) => u.tone !== undefined).map((u) => u.tone!);
+    const tone = tones.length ? tones.reduce((a, v) => a + v, 0) / tones.length : null;
+    let total = tone === null ? acoustic : (1 - cfg.toneWeight) * acoustic + cfg.toneWeight * tone;
+    const detail: Record<string, unknown> = { scorer: model.id, logLikelihood: ll, acoustic, heard: heardTokens.map((t) => model.vocab[t]).join(' '), units: unitDetail };
+    if (tone !== null) detail.tone = tone;
+    if (units.length > 1) {
+      const worst = Math.min(...units.map((u) => u.score));
+      detail.worstUnit = worst;
+      total = Math.min(total, worst + cfg.unitSlack + cfg.unitSlackSpan * tolerance);
+    }
+    const score = clamp01(total);
+    return { score, pass: score >= cfg.passBase - cfg.passSpan * tolerance, units: units.map(({ tone: _t, acoustic: _a, ...u }) => u), detail };
+  };
+}
+
+// Per audio clip and model: its log-probs and pitch, computed once (references and attempts recur, and
+// two scorers with different settings on the same model share the work).
+const prepared = new WeakMap<Audio, Map<string, Promise<Prepared>>>();
+function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
+  let m = prepared.get(audio);
+  if (!m) prepared.set(audio, (m = new Map()));
+  if (!m.has(model.id)) {
+    const p = prepareClip(audio, model);
+    p.catch(() => m!.delete(model.id));
+    m.set(model.id, p);
+  }
+  return m.get(model.id)!;
+}
+
+interface Prepared {
+  logp: Float32Array[];
+  /** Seconds of silence added before the clip. */
+  pad: number;
+  duration: number;
+  /** Semitone track (relative to the speaker's median) on a 10 ms grid over the unpadded clip. */
+  st: Array<number | null>;
+  hopS: number;
+}
+
+async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
+  const x = normalise(resample(audio, SR).samples);
+  const p = Math.round(model.padSeconds * SR);
+  const padded = new Float32Array(x.length + 2 * p);
+  padded.set(x, p);
+  const logp = await model.logProbs(padded);
+  const grid = gridFor(SR);
+  const st = semitoneTrack(pitchTrack(x, SR, grid.hop, frameCount(x.length, grid)));
+  return { logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR };
+}
+
+/** Flatten unit phones into CTC slots (token ids), with optional word-boundary slots for models that have one. */
+function toSlots(phones: PhoneSlot[][], model: PhoneModel, lang: string): { slots: Slot[]; unitOf: number[] } {
+  const id = (name: string) => {
+    const i = model.vocab.indexOf(name);
+    if (i < 0) throw new Error(`${model.id}: no token "${name}" (needed for ${lang})`);
+    return i;
+  };
+  const boundary = model.vocab.indexOf('▁');
+  const slots: Slot[] = [];
+  const unitOf: number[] = [];
+  const edge = () => {
+    if (boundary >= 0) (slots.push({ tokens: [boundary], optional: true }), unitOf.push(-1));
+  };
+  edge();
+  phones.forEach((unit, u) => {
+    if (u > 0) edge();
+    for (const p of unit) {
+      const ids = p.alts.map((a) => model.vocab.indexOf(a)).filter((i) => i >= 0);
+      slots.push({ tokens: ids.length ? ids : [id(p.alts[0]!)], optional: p.optional });
+      unitOf.push(u);
+    }
+  });
+  edge();
+  return { slots, unitOf };
+}
+
+function framesOf(spans: Array<[number, number] | null>, unitOf: number[], u: number): [number, number] | null {
+  let lo = Infinity;
+  let hi = -Infinity;
+  spans.forEach((s, i) => {
+    if (s && unitOf[i] === u) (lo = Math.min(lo, s[0])), (hi = Math.max(hi, s[1]));
+  });
+  return Number.isFinite(lo) ? [lo, hi] : null;
+}
+
+function tokensIn(logp: Float32Array[], [a, b]: [number, number], model: PhoneModel): string {
+  return greedyDecode(logp.slice(a, b), model.blank).map((t) => model.vocab[t]).filter((t) => t !== '▁').join(' ');
+}
+
+/**
+ * Per unit: best-path log-probability with the unit's own phones, minus that with the unit free (any
+ * phones or none). 0 when the expected phones are what the model hears best; very negative when it hears
+ * something else there, or nothing.
+ */
+function unitGops(logp: Float32Array[], slots: Slot[], unitOf: number[], n: number, model: PhoneModel, best = ctcAlign(logp, slots, model.blank).score): number[] {
+  return Array.from({ length: n }, (_, u) => {
+    const wild = slots.map((sl, i) => (unitOf[i] === u ? { tokens: 'any' as const, optional: true } : sl));
+    return Math.min(0, best - ctcAlign(logp, wild, model.blank).score);
+  });
+}
+
+/** The reference's pitch contour over each syllable, located by aligning the target's phones to it. */
+function referenceContours(ref: Prepared, slots: Slot[], unitOf: number[], n: number, model: PhoneModel): Array<number[] | null> {
+  const al = ctcAlign(ref.logp, slots, model.blank);
+  return Array.from({ length: n }, (_, u) => {
+    const f = framesOf(al.spans, unitOf, u);
+    if (!f) return null;
+    const from = Math.max(0, model.frameOffset + f[0] * model.frameSeconds - ref.pad);
+    const to = model.frameOffset + f[1] * model.frameSeconds - ref.pad;
+    return contour(ref.st, Math.floor(from / ref.hopS), Math.ceil(to / ref.hopS));
+  });
+}
