@@ -1,0 +1,49 @@
+# Browser smoke test of speech-match/model (scripts/browser-smoke.mjs) in headless Chromium: load the
+# Japanese model, score a clip, reload and check the model comes from the Cache API, and that the page
+# loads the CPU-only runtime. Opt-in, so the main CI stays small: weekly, by hand, and on pull requests
+# that touch the model path. The model (63 MB) and the browser are cached between runs.
+name: browser-smoke
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/browser-smoke.yml
+      - scripts/browser-smoke.mjs
+      - tests/browser/**
+      - src/model/**
+      - package.json
+      - package-lock.json
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - name: Cache the phone model (keyed on the pinned model specs)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/speech-match/models
+          key: speech-match-models-${{ hashFiles('src/model/specs.ts') }}
+      - name: Cache the browser (keyed on the Playwright version)
+        id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+        if: steps.browsers.outputs.cache-hit != 'true'
+      - run: npx playwright-core install-deps chromium-headless-shell
+        if: steps.browsers.outputs.cache-hit == 'true'
+      - name: Smoke (no speech clip on Linux, so every check but the right/wrong verdict)
+        run: node scripts/browser-smoke.mjs --fetch-models

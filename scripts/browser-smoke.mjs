@@ -8,7 +8,7 @@
  * and onnxruntime-web's full build; --isolated serves the page cross-origin isolated (threads). Prints a JSON
  * report; exits non-zero when a check fails.
  *
- * usage: node scripts/browser-smoke.mjs [clip.wav] [--text カメラ] [--isolated]
+ * usage: node scripts/browser-smoke.mjs [clip.wav] [--text カメラ] [--isolated] [--fetch-models] [--no-verdict]
  *   CHROMIUM=/path/to/chrome   (default: the newest Playwright Chromium in its cache)
  *   BROWSER=webkit|firefox     (Playwright's WebKit or Firefox build, from its cache)
  *   EPHEMERAL=1                (profiles in memory, like a private window, instead of on disk)
@@ -23,14 +23,44 @@ import { build } from 'esbuild';
 import { chromium, firefox, webkit } from 'playwright-core';
 
 const root = new URL('..', import.meta.url).pathname;
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { text: { type: 'string', default: 'カメラ' }, isolated: { type: 'boolean', default: false } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { text: { type: 'string', default: 'カメラ' }, isolated: { type: 'boolean', default: false }, 'fetch-models': { type: 'boolean', default: false }, 'no-verdict': { type: 'boolean', default: false } } });
 const cacheDir = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'speech-match', 'models');
 
-// The clip: given, or the evaluation set's, or said now by the Mac's Japanese voice.
+// --fetch-models: download the Japanese model into the cache first when it is not there (CI; needs `npm run build`).
+if (values['fetch-models']) {
+  const { folderCache } = await import(join(root, 'dist/node/index.js'));
+  const { JA_HUBERT, modelUrl } = await import(join(root, 'dist/model/index.js'));
+  await folderCache(cacheDir)(modelUrl(JA_HUBERT), { spec: JA_HUBERT });
+}
+
+// The clip: given, or the evaluation set's, or said now by the Mac's Japanese voice. Elsewhere (no `say`),
+// a synthesised stand-in: every check runs but the verdict (did the right word pass), which needs speech.
+let verdict = !values['no-verdict'];
 let wav = positionals[0] ?? join(homedir(), '.local/share/speech-match/sets/tts-macos-v3/ja/kyoko/kamera.wav');
 if (!existsSync(wav)) {
-  wav = join(mkdtempSync(join(tmpdir(), 'sm-smoke-wav-')), 'clip.wav'); // kept: the same clip on the next run is not needed, but it is tiny
-  execFileSync('say', ['-v', 'Kyoko', '--file-format=WAVE', '--data-format=LEI16@16000', '-o', wav, values.text]);
+  wav = join(mkdtempSync(join(tmpdir(), 'sm-smoke-wav-')), 'clip.wav');
+  if (process.platform === 'darwin') execFileSync('say', ['-v', 'Kyoko', '--file-format=WAVE', '--data-format=LEI16@16000', '-o', wav, values.text]);
+  else {
+    writeFileSync(wav, standInClip());
+    verdict = false;
+  }
+}
+
+/** One second of a voiced, vowel-like tone (16-bit 16 kHz mono WAV): something for the model to run on, not a word. */
+function standInClip(rate = 16000) {
+  const n = rate;
+  const pcm = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const env = Math.min(1, t / 0.05, (1 - t) / 0.05);
+    const v = env * (0.4 * Math.sin(2 * Math.PI * 140 * t) + 0.3 * Math.sin(2 * Math.PI * 700 * t) + 0.2 * Math.sin(2 * Math.PI * 1200 * t));
+    pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2);
+  }
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8); h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
 }
 
 // Bundle the page as a consumer would. esbuild leaves the runtime's `new URL('<file>.wasm', import.meta.url)`
@@ -85,7 +115,7 @@ const executablePath = process.env.CHROMIUM ?? (newest && shellDir ? join(cached
 const ENGINES = { webkit, firefox };
 const browser = ENGINES[process.env.BROWSER] ? await ENGINES[process.env.BROWSER].launch({ headless: true }) : await chromium.launch({ headless: true, ...(executablePath && existsSync(executablePath) ? { executablePath } : {}) });
 
-const report = { engine: ENGINES[process.env.BROWSER] ? process.env.BROWSER : 'chromium', ephemeral: !!process.env.EPHEMERAL, browser: browser.version(), isolated: values.isolated, clip: wav.replace(homedir(), '~'), runs: [], failures: [] };
+const report = { verdict, engine: ENGINES[process.env.BROWSER] ? process.env.BROWSER : 'chromium', ephemeral: !!process.env.EPHEMERAL, browser: browser.version(), isolated: values.isolated, clip: wav.replace(homedir(), '~'), runs: [], failures: [] };
 const fail = (m) => report.failures.push(m);
 for (const runtime of ['default', 'all']) {
   // A fresh profile (empty Cache API), on disk like a normal browser's; EPHEMERAL=1 keeps it in memory, like a
@@ -103,7 +133,8 @@ for (const runtime of ['default', 'all']) {
     const model = served.filter((s) => s.url.startsWith('/hub/'));
     const wasm = served.filter((s) => s.url.endsWith('.wasm'));
     report.runs.push({ runtime, visit, ...r, modelFetches: model.length, wasm: wasm.map((w) => `${w.url.slice(1)} (${(w.bytes / 1e6).toFixed(1)} MB)`) });
-    if (!r.pass) fail(`${runtime}/${visit}: the right word did not pass (score ${r.score})`);
+    if (verdict && !r.pass) fail(`${runtime}/${visit}: the right word did not pass (score ${r.score})`);
+    if (!Number.isFinite(r.score)) fail(`${runtime}/${visit}: no score (${r.score})`);
     if (visit === 'first' && model.length !== 1) fail(`${runtime}/first: expected one model download, saw ${model.length}`);
     if (visit === 'first' && r.cachedEntries < 1) fail(`${runtime}/first: the model is not in the Cache API (${r.cachedEntries} entries)`);
     // A private-window WebKit profile keeps the Cache API in memory only: a second download there is expected.

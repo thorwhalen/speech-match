@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CI: a `browser-smoke` workflow runs the browser smoke test in headless Chromium weekly, by hand, and on pull requests that touch the model path (model and browser cached). The smoke script gains `--fetch-models` and `--no-verdict`; without a speech clip (Linux) it runs every check but the right/wrong verdict on a synthesised stand-in.
+
 ## 0.8.1
 
 - The model loader's default runtime is onnxruntime-web's CPU-only build (`onnxruntime-web/wasm`): a page now ships a 14.8 MB WebAssembly file instead of the 29.5 MB WebGPU-capable one, with the same scores. In Node, `speech-match/node` keeps the plain import (its Node build); loading with the browser default in Node now fails with a message saying so.
