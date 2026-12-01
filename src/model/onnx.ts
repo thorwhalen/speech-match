@@ -23,6 +23,9 @@ export interface LoadOptions {
 
 const CACHE_NAME = 'speech-match-models';
 
+/** Node (not a browser, and not a web worker): checked before anything is downloaded. */
+const isNode = () => typeof (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node === 'string' && typeof (globalThis as { window?: unknown }).window === 'undefined' && typeof (globalThis as { importScripts?: unknown }).importScripts === 'undefined';
+
 /** Reads a response body, reporting progress. */
 async function readBody(res: Response, total: number, onProgress?: (l: number, t: number) => void): Promise<Uint8Array> {
   if (!res.ok) throw new Error(`model download failed: HTTP ${res.status} ${res.statusText} for ${res.url}`);
@@ -77,18 +80,12 @@ function logSoftmaxRows(data: Float32Array, frames: number, v: number, alreadyLo
 export async function loadPhoneModel(spec: ModelSpec, opts: LoadOptions = {}): Promise<PhoneModel> {
   // The CPU-only build: its WebAssembly is 14.8 MB where the default build's (WebGPU-capable) is 29.5 MB,
   // and the scorers only run on the CPU. Pass `ort` for another build (e.g. WebGPU).
+  if (!opts.ort && isNode()) throw new Error(`${spec.name}: the default runtime is onnxruntime-web's browser build, which cannot run in Node; use speech-match/node (loadPhoneModelNode, createModelScorerNode) or pass \`ort\``);
   const ortArg = opts.ort ?? (() => import('onnxruntime-web/wasm') as unknown as Promise<OrtLike>);
   const ort = typeof ortArg === 'function' ? await ortArg() : ortArg;
   const fetchBytes = opts.fetchBytes ?? cachedFetch();
   const bytes = await fetchBytes(modelUrl(spec, opts.host), { spec, onProgress: opts.onProgress });
-  let session;
-  try {
-    session = await ort.InferenceSession.create(bytes, opts.sessionOptions);
-  } catch (e) {
-    const inNode = typeof (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node === 'string' && typeof (globalThis as { window?: unknown }).window === 'undefined';
-    if (inNode && !opts.ort) throw new Error(`${spec.name}: the default runtime is onnxruntime-web's browser build; in Node use speech-match/node (loadPhoneModelNode, createModelScorerNode) or pass \`ort\` (${String(e)})`);
-    throw e;
-  }
+  const session = await ort.InferenceSession.create(bytes, opts.sessionOptions);
   const outName = session.outputNames[0]!;
   const v = spec.vocab.length;
   return {
