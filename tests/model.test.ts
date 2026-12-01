@@ -208,6 +208,27 @@ describe('createModelScorer (fake model)', () => {
     expect([r.score, r.detail.why]).toEqual([0, "the target's phones were not heard"]);
   });
 
+  it('a single-unit target is exempt from the confidence floor (one devoiced mora is as faint as noise)', async () => {
+    const unsure = createModelScorer({ models: { ja: fakeModel(heardMap) }, minConfidence: 0.95 });
+    const r = await score(clip('k a'), { text: 'カ', lang: 'ja' }, { scorer: unsure });
+    expect(r.detail.why).toBeUndefined();
+    expect(r.pass).toBe(true);
+  });
+
+  it('a floor passed for one language leaves the others at their defaults', async () => {
+    const { mergeFloors, confidenceFloor, MODEL_DEFAULTS } = await import('../src/model/scorer');
+    const merged = mergeFloors(MODEL_DEFAULTS.minConfidence, { ja: 0.05 });
+    expect(confidenceFloor(merged, 'ja')).toBe(0.05);
+    expect(confidenceFloor(merged, 'zh')).toBe(confidenceFloor(MODEL_DEFAULTS.minConfidence, 'zh'));
+    expect(mergeFloors(MODEL_DEFAULTS.minConfidence, 0.2)).toBe(0.2);
+  });
+
+  it('a tone gate that went through JSON (Infinity becomes null) stays off', async () => {
+    const { gateOn } = await import('../src/scorers/template');
+    expect(gateOn(JSON.parse(JSON.stringify({ g: Infinity })).g)).toBe(false);
+    expect(gateOn(0.6)).toBe(true);
+  });
+
   it('units carry the phones expected and heard', async () => {
     const r = await score(clip('m e r a N'), melon, { scorer });
     expect(r.units.map((u) => u.phones)).toEqual([{ expected: 'm e', heard: 'm e' }, { expected: 'r o', heard: 'r a' }, { expected: 'N', heard: 'N' }]);

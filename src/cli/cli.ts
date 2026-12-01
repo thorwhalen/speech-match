@@ -18,7 +18,7 @@ const USAGE = `usage:
   speech-match evaluate <set-dir> [--tolerance 0..1] [--json report.json] [--scorer template|model|posteriorgram]
 
   --scorer model: phone recognisers (Japanese HuBERT, ZIPA for Mandarin) scoring the target's phones
-    (no reference needed: give --text and --lang);
+    (no reference needed: give --text and --lang; posteriorgram without one falls back to it);
   --scorer posteriorgram: the default's DTW against the reference, on the same models' phone posteriors.
   Both download the models once into ~/.cache/speech-match/models (63 + 71 MB); need onnxruntime-node.
   speech-match make-tts-set <out-dir> [--conditions clean,voice-down,voice-up,noise]`;
@@ -31,8 +31,8 @@ const fail = (msg: string): never => {
 
 const SCORERS: Record<string, () => Scorer | undefined> = { template: () => undefined, model: () => createModelScorerNode(), posteriorgram: () => createPosteriorgramScorerNode() };
 const scorerOf = (name = 'template'): Scorer | undefined => (SCORERS[name] ?? fail(`unknown scorer "${name}" (one of: ${Object.keys(SCORERS).join(', ')})`))();
-/** Only the model scorer scores without a reference (it listens for the target's phones). */
-const needsReference = (name = 'template') => name !== 'model';
+/** Only the template needs a reference: the model scorer listens for the target's phones, and the posteriorgram scorer falls back to it. */
+const needsReference = (name = 'template') => name === 'template';
 
 async function cmdScore(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { text: { type: 'string' }, lang: { type: 'string' }, tolerance: { type: 'string' }, against: { type: 'string', multiple: true }, scorer: { type: 'string' } } });

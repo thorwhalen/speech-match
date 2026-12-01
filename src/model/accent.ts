@@ -13,7 +13,7 @@
 import { ctcAlign, greedyDecode, type Slot } from './ctc';
 import { loadPhoneModel, type LoadOptions } from './onnx';
 import { NATIVE_GOP } from './native-gop';
-import { confidenceFloor, MODEL_DEFAULTS, prepare, toSlots, unitPhones, unitPhonesWhy } from './scorer';
+import { confidenceFloor, mergeFloors, MODEL_DEFAULTS, prepare, toSlots, unitPhones, unitPhonesWhy } from './scorer';
 import { JA_HUBERT, ZIPA_SMALL } from './specs';
 import type { PhoneModel } from './types';
 import { contour } from '../dsp/tone';
@@ -139,8 +139,7 @@ async function measure(audio: Audio, target: Target, model: PhoneModel): Promise
   const at = (frame: number) => Math.max(0, Math.min(clip.duration, model.frameOffset + frame * model.frameSeconds - clip.pad));
   const out: Measured['phones'] = [];
   const nextInUnit = new Map<number, number>();
-  let confSum = 0;
-  let confN = 0;
+  const perUnit = new Map<number, { sum: number; n: number }>();
   flat.slots.forEach((slot, i) => {
     const u = flat.unitOf[i]!;
     if (u < 0) return; // a word-boundary slot, not a phone
@@ -149,12 +148,24 @@ async function measure(audio: Audio, target: Target, model: PhoneModel): Promise
     const p = phones[u]![j]!;
     const sp = spans[i] ?? null;
     if (sp && slot.tokens !== 'any') {
-      for (let t = sp[0]; t < sp[1]; t++) (confSum += Math.max(...slot.tokens.map((tok) => Math.exp(clip.logp[t]![tok]!)))), confN++;
+      const acc = perUnit.get(u) ?? { sum: 0, n: 0 };
+      for (let t = sp[0]; t < sp[1]; t++) (acc.sum += Math.max(...slot.tokens.map((tok) => Math.exp(clip.logp[t]![tok]!)))), acc.n++;
+      perUnit.set(u, acc);
     }
     out.push({ unit: u, phone: p.alts[0]!, optional: !!p.optional, gop: gops[i]!, frames: sp, span: sp ? [at(sp[0]), at(sp[1])] : null });
   });
   const units = unitsOf(target);
-  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: confN ? confSum / confN : 0 };
+  return { phones: out, tones: lang === 'zh' ? measureTones(target, units.length, out, clip) : [], units, logp: clip.logp, speechFrames: clip.speechFrames, confidence: meanOfUnitMeans(perUnit, units.length) };
+}
+
+/** As the model scorer measures it: each unit's mean confidence over its own frames, averaged over the units (0 for a unit with no frames). */
+function meanOfUnitMeans(perUnit: Map<number, { sum: number; n: number }>, n: number): number {
+  let total = 0;
+  for (let u = 0; u < n; u++) {
+    const a = perUnit.get(u);
+    total += a && a.n ? a.sum / a.n : 0;
+  }
+  return n ? total / n : 0;
 }
 
 /** Where each unit is (seconds): from its first phone to the next unit's first phone, the last one to the end of the speech. */
@@ -196,7 +207,8 @@ const skipped = (p: Measured['phones'][number]) => p.frames === null && p.option
 export type AccentScorer = (audio: Audio, target: Target) => Promise<AccentResult>;
 
 export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
-  const { models: given, load, native = {}, deviateBelow = 0.05, minSpeechFrames = MODEL_DEFAULTS.minSpeechFrames, minConfidence = MODEL_DEFAULTS.minConfidence } = opts;
+  const { models: given, load, native = {}, deviateBelow = 0.05, minSpeechFrames = MODEL_DEFAULTS.minSpeechFrames, minConfidence: floors } = opts;
+  const minConfidence = mergeFloors(MODEL_DEFAULTS.minConfidence, floors);
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
@@ -229,7 +241,7 @@ export function createAccentScorer(opts: AccentOptions = {}): AccentScorer {
     if ('why' in m) return unscored(m.why);
     // As in the model scorer: no speech, or nothing like the target's phones, is not an accent to grade.
     if (m.speechFrames < minSpeechFrames) return { ...unscored('no speech heard'), score: 0 };
-    if (m.confidence < confidenceFloor(minConfidence, lang)) return { ...unscored("the target's phones were not heard"), score: 0 };
+    if (m.units.length > 1 && m.confidence < confidenceFloor(minConfidence, lang)) return { ...unscored("the target's phones were not heard"), score: 0 };
     const place = (key: string, pooled: string, value: number) => {
       const own = given[key] ?? given[pooled];
       if (!own && Object.keys(given).length) fellBack++;

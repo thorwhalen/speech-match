@@ -237,6 +237,9 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 
 type UnitOut = UnitScore & { detailTone?: number };
 
+/** A tone gate is on only for a finite number (a config that went through JSON turns Infinity into null). */
+export const gateOn = (g: unknown): g is number => typeof g === 'number' && Number.isFinite(g);
+
 const TONE_METHODS: readonly ToneMethod[] = ['auto', 'contour', 'learned'];
 /** Throws on a `toneMethod` the scorers do not know (a typo would otherwise silently mean `contour`). */
 export function checkToneMethod(m: string): void {
@@ -355,7 +358,7 @@ function unitScores(
         out.heard = `tone ${t.heard}`;
         out.score = clamp01((1 - cfg.toneInUnit) * local + cfg.toneInUnit * t.score);
         // A confident tone mismatch can bound the syllable (and, through the worst-unit cap, the word).
-        if (t.heard !== (expectedTones[u] ?? s.tone) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
+        if (t.heard !== (expectedTones[u] ?? s.tone) && gateOn(cfg.toneGate) && t.confidence >= cfg.toneGate) out.score = Math.min(out.score, t.score + cfg.toneGateSlack);
       }
     }
     return out;
