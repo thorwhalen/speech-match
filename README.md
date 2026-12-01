@@ -55,7 +55,7 @@ It is pure: the app stores the passes it already has, and chooses the scope (one
 
 ## The seam
 
-The scorer is a keyword argument: `score(audio, target, { scorer })`, a function `(audio, target, { tolerance }) => MatchResult | Promise<MatchResult>`. `createTemplateScorer({...})` exposes every tunable of the default.
+The scorer is a keyword argument: `score(audio, target, { scorer })`, a function `(audio, target, { tolerance }) => MatchResult | Promise<MatchResult>`. `createTemplateScorer({...})` exposes every tunable of the default; for a learner app, `createTemplateScorer({ passIfNearest: true })` also passes any attempt closer to the target than to every competitor (give it the app's other words as competitors), which is encouraging without accepting another word.
 
 ## The model-backed scorer
 

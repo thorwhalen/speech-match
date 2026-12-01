@@ -65,6 +65,14 @@ export interface TemplateConfig {
    * as unvoiced; a tone in the voice range (a 150 Hz hum, a vibrato tone) is not caught.
    */
   minVoiced: number;
+  /**
+   * Also pass an attempt that is closer to the target than to every competitor, whatever its score: an
+   * encouraging rule for learners (a bad but recognisable try passes; another word does not, provided the
+   * other words are among the competitors). Needs at least `passIfNearestMin` competitors. Off by default
+   * (the score's pass mark alone); silence and noise are rejected before it applies.
+   */
+  passIfNearest: boolean;
+  passIfNearestMin: number;
   /** Reference segmentation into units: weight of spectral change vs energy (0: energy valleys only), and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
   segChange: number;
   segLengthPrior: number;
@@ -104,6 +112,8 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   passSpan: 0.5,
   minSpeechFrames: 8,
   minVoiced: 0.1,
+  passIfNearest: false,
+  passIfNearestMin: 3,
   segChange: 0,
   segLengthPrior: 1.5,
   segLengthPriorMora: 5,
@@ -246,7 +256,9 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
       total = Math.min(total, worst + cfg.unitSlack + cfg.unitSlackSpan * tolerance);
     }
     const score = clamp01(total);
-    return { score, pass: score >= cfg.passBase - cfg.passSpan * tolerance, units: units.map(({ detailTone: _d, ...u }) => u), detail };
+    const nearest = cfg.passIfNearest && compCosts.length >= cfg.passIfNearestMin && detail.rank === 0;
+    if (nearest) detail.nearest = true;
+    return { score, pass: score >= cfg.passBase - cfg.passSpan * tolerance || nearest, units: units.map(({ detailTone: _d, ...u }) => u), detail };
   };
 }
 

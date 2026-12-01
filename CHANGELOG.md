@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- `passIfNearest` (template scorer, off by default): also pass an attempt that is closer to the target than to every competitor (`detail.nearest`), whatever its score, given at least `passIfNearestMin` (3) competitors. An encouraging rule for learner apps: a rough but recognisable try passes, another word does not when the app's other words are the competitors; silence and noise are still rejected first. Measured on a lesson of real recordings of a teacher (34 words, every other word as a competitor): the teacher's own clip played through a phone-quality channel passes 100%, another phrase 0%, silence 0%.
+
 ## 0.9.3
 
 - Single Mandarin syllables are gated against noise (#21): the model scorer (and the accent scorer) require a voice on single-unit targets, `minVoiced` (`{ zh: 0.25 }`), the voiced share of the sounding frames, now shared with the template scorer's gate (`src/dsp/voicing.ts`). Every Mandarin syllable has a voiced vowel; measured on 120 single syllables cut from the evaluation set (0.50 and up) against white, brown, pink, breath-like noise and 60 Hz hum (0.089 at most): all 50 noise cases are rejected and no right syllable is gated. ZIPA hears phones in noise, which is why the Japanese floor (`minSpeechMass`) cannot serve here. Not Japanese, where one kana may be fully devoiced (a bare number for `minVoiced` would apply to every language). The share is measured only when a floor asks for it, and reported in `detail.voiced` then.
