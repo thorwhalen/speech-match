@@ -42,6 +42,12 @@ describe('score', () => {
     expect((await score(noise, { ...target, text: 'ス', lang: 'ja' })).detail.why).not.toBe('no voice heard');
     // A voice passes the gate.
     expect((await score(mk(A), { ...target, text: 'カ', lang: 'ja' })).detail.why).toBeUndefined();
+    // A quiet room (low, filtered noise, as a mic hears when no one speaks) is no voice either, at every pole.
+    for (const pole of [0.8, 0.9, 0.97, 0.99]) {
+      let p = 0;
+      const room = { samples: Float32Array.from({ length: 16000 }, () => (p = pole * p + 0.004 * (rnd() - 0.5))), sampleRate: 16000 };
+      expect((await score(room, target)).detail.why).toBe('no voice heard');
+    }
     // A word all of whose morae may be devoiced is exempt too.
     expect((await score(noise, { ...target, text: 'ふく', lang: 'ja' })).detail.why).not.toBe('no voice heard');
     // A click far from a short voiced word does not dilute the voicing (only sounding frames count): over the

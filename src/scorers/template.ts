@@ -115,7 +115,7 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   passBase: 0.75,
   passSpan: 0.5,
   minSpeechFrames: 8,
-  minVoiced: 0.1,
+  minVoiced: 0.3,
   passIfNearest: false,
   passIfNearestMin: 3,
   segChange: 0,
