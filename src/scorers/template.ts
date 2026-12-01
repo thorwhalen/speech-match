@@ -17,6 +17,7 @@ import { contour, semitoneTrack } from '../dsp/tone';
 import { scoreTone, type ToneMethod, type ToneScoreOptions } from '../dsp/tone-score';
 import { activity } from '../dsp/vad';
 import { pitchTrack } from '../dsp/yin';
+import { voicedShare } from '../dsp/voicing';
 import type { Audio, MatchResult, Scorer, Target, UnitScore } from '../types';
 import { spokenTones, parsePinyin, unitsOf } from '../units';
 import { japanesePhones } from '../model/phones';
@@ -207,7 +208,7 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
     const attempt = prepare(audio, cfg, cfg.warps, features);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
-    const voiced = voicedShare(attempt, cfg.sampleRate);
+    const voiced = attemptVoiced(attempt, cfg.sampleRate);
     if (voiced < cfg.minVoiced && !mayBeVoiceless(target)) return { ...empty('no voice heard'), detail: { why: 'no voice heard', voiced } };
     const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1], features), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
@@ -251,31 +252,11 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 
 type UnitOut = UnitScore & { detailTone?: number };
 
-/** YIN clarity (at a real dip) at or above which a frame counts as voiced for the noise gate. */
-const VOICED_CLARITY = 0.5;
 const voicedCache = new WeakMap<Prepared, number>();
-
-/**
- * Share of the frames that hold sound with a voice-like periodicity: YIN clarity at a real dip of 0.5 or
- * more, on a track of its own up to 1100 Hz (high or sung voices; not below 70 Hz, where brown noise and
- * mains hum turn periodic). Over the sounding frames only, so a click far from a short word does not
- * dilute it; by clarity, so a breathy or noisy voice keeps some. Computed for the attempt only, once.
- */
-function voicedShare(p: Prepared, sampleRate: number): number {
-  const hit = voicedCache.get(p);
-  if (hit !== undefined) return hit;
-  const grid = gridFor(sampleRate);
-  const vt = pitchTrack(p.x, sampleRate, grid.hop, p.frames, { maxHz: 1100 });
-  let on = 0;
-  let periodic = 0;
-  p.active.forEach((a, i) => {
-    if (!a) return;
-    on++;
-    if ((vt[i]?.clarity ?? 0) >= VOICED_CLARITY) periodic++;
-  });
-  const share = on ? periodic / on : 0;
-  voicedCache.set(p, share);
-  return share;
+/** The attempt's voiced share (see `voicedShare`), computed once and only for attempts. */
+function attemptVoiced(p: Prepared, sampleRate: number): number {
+  if (!voicedCache.has(p)) voicedCache.set(p, voicedShare(p.x, sampleRate, p.active));
+  return voicedCache.get(p)!;
 }
 
 /** Japanese whose every mora may be devoiced (ス, ツ, キ, ふく…): said alone it may carry no voiced frame. */

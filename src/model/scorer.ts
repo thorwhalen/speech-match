@@ -12,6 +12,7 @@
 import { resample, normalise } from '../dsp/resample';
 import { gridFor, frameCount } from '../dsp/frames';
 import { activity } from '../dsp/vad';
+import { voicedShare } from '../dsp/voicing';
 import { pitchTrack } from '../dsp/yin';
 import { contour, semitoneTrack } from '../dsp/tone';
 import { scoreTone, type ToneMethod } from '../dsp/tone-score';
@@ -70,6 +71,14 @@ export interface ModelScorerConfig {
    * noise, so Mandarin has none.
    */
   minSpeechMass: number | Record<string, number>;
+  /**
+   * For single-unit targets: the voiced share of the sounding frames (`voicedShare`) below which no voice
+   * was heard: score 0 with `why: 'no voice heard'`. Per language; Mandarin only, where every syllable has
+   * a voiced vowel: measured on single syllables cut from the evaluation set, 0.50 and up, against noises
+   * at 0.089 at most (ZIPA hears phones in noise, so `minSpeechMass` cannot serve there). Not Japanese,
+   * where one kana may be fully devoiced.
+   */
+  minVoiced: number | Record<string, number>;
 }
 
 export const MODEL_DEFAULTS: ModelScorerConfig = {
@@ -90,6 +99,7 @@ export const MODEL_DEFAULTS: ModelScorerConfig = {
   minSpeechFrames: 4,
   minConfidence: { ja: 0.04, zh: 0.12, '*': 0.12 },
   minSpeechMass: { ja: 0.04 },
+  minVoiced: { zh: 0.25 },
 };
 
 /** A phone model, or a function that loads it (called once, on first use). */
@@ -129,7 +139,13 @@ export function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
 
 export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
   const { models: given, load, fallback = createTemplateScorer(), ...overrides } = opts;
-  const cfg: ModelScorerConfig = { ...MODEL_DEFAULTS, ...overrides, minConfidence: mergeFloors(MODEL_DEFAULTS.minConfidence, overrides.minConfidence), minSpeechMass: mergeFloors(MODEL_DEFAULTS.minSpeechMass, overrides.minSpeechMass) };
+  const cfg: ModelScorerConfig = {
+    ...MODEL_DEFAULTS,
+    ...overrides,
+    minConfidence: mergeFloors(MODEL_DEFAULTS.minConfidence, overrides.minConfidence),
+    minSpeechMass: mergeFloors(MODEL_DEFAULTS.minSpeechMass, overrides.minSpeechMass),
+    minVoiced: mergeFloors(MODEL_DEFAULTS.minVoiced, overrides.minVoiced),
+  };
   checkToneMethod(cfg.toneMethod);
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
@@ -254,7 +270,11 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
     // A single unit is exempt from the confidence floor (one devoiced mora, ス said fast, is as faint to the
     // model as noise is); it has its own, target-free floor instead.
     detail.speechMass = clip.speechMass;
-    const unheard = units.length > 1 ? confidence < confidenceFloor(cfg.minConfidence, lang) && "the target's phones were not heard" : clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang) && 'nothing like speech heard';
+    const unheard =
+      units.length > 1
+        ? confidence < confidenceFloor(cfg.minConfidence, lang) && "the target's phones were not heard"
+        : (clip.speechMass < confidenceFloor(cfg.minSpeechMass, lang) && 'nothing like speech heard') || (clip.voiced < confidenceFloor(cfg.minVoiced, lang) && 'no voice heard');
+    detail.voiced = clip.voiced;
     if (unheard) {
       detail.why = unheard;
       total = 0;
@@ -293,6 +313,8 @@ export interface Prepared {
   speechFrames: number;
   /** The model's mean non-blank probability over the frames that hold sound (energy). */
   speechMass: number;
+  /** The voiced share of the frames that hold sound (`voicedShare`). */
+  voiced: number;
 }
 
 async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
@@ -315,7 +337,7 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
     if (f >= 0 && f < frames && act.active[f]) (mass += 1 - Math.exp(row[model.blank]!)), n++;
   });
   const speechMass = n ? mass / n : 0;
-  return { speechMass, logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
+  return { speechMass, voiced: voicedShare(x, SR, act.active), logp, pad: p / SR, duration: x.length / SR, st, hopS: grid.hop / SR, speechEnd: act.end >= act.start ? Math.min(x.length / SR, (act.end * grid.hop + grid.win) / SR) : x.length / SR, speechFrames: act.active.reduce((n, on) => n + (on ? 1 : 0), 0) };
 }
 
 /**

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+
+- Single Mandarin syllables are gated against noise (#21): the model scorer (and the accent scorer) require a voice on single-unit targets, `minVoiced` (`{ zh: 0.25 }`), the voiced share of the sounding frames, now shared with the template scorer's gate (`src/dsp/voicing.ts`). Every Mandarin syllable has a voiced vowel; measured on 120 single syllables cut from the evaluation set (0.50 and up) against white, brown, pink, breath-like noise and 60 Hz hum (0.089 at most): all 50 noise cases are rejected and no right syllable is gated. ZIPA hears phones in noise, which is why the Japanese floor (`minSpeechMass`) cannot serve here. Not Japanese, where one kana may be fully devoiced.
+
 ## 0.9.2
 
 - The template scorer (the default, and under the posteriorgram scorer) rejects noise beyond energy: an attempt whose sounding frames are under 10% voiced (YIN clarity 0.5 or more at a real dip, 70-1100 Hz, from its own pitch track; YIN now reports no clarity when its lowest point is the edge of the range, as for 60 Hz hum, rather than a false one) scores 0 with `why: 'no voice heard'` (`minVoiced`). Measured on the evaluation set, each word against its reference with every other word as competitors: noise that used to pass 11-14% of the time (white, brown, pink, breath-like, clicks, a burst, 50 Hz hum; template and posteriorgram, Japanese and Mandarin) now passes 0%, as do 60 Hz mains hum and low rumble; right answers pass as before (Japanese 94%, Mandarin 99-100%; TTS set 98/3/60 at 0.5; real recordings of a teacher unchanged), and so do breathy ones (right answers with in-band noise added: 97-100%). Japanese whose every mora may be devoiced (ス, ツ, ふく) is exempt.
