@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+
+- The template scorer (the default, and under the posteriorgram scorer) rejects noise beyond energy: an attempt whose speech span has a pitch on under 10% of its frames scores 0 with `why: 'no voice heard'` (`minVoiced`). Measured on the evaluation set: right answers 0.22 and up; white, brown, pink, breath-like, click, burst and 50 Hz hum noises 0. Noise that used to pass 11-14% of the time (template and posteriorgram, Japanese and Mandarin, with competitors) now passes 0%; right answers pass as before (TTS set 98/3/60 at 0.5; real recordings of a teacher unchanged). A single kana whose vowel may be devoiced (ス, ツ, キ...) is exempt. Not caught: a tone in the voice range (a 150 Hz hum or a vibrato tone still passed 13-14% of the time) (#23).
+
 ## 0.9.1
 
 - Single-unit targets (one kana) get their own floor, `minSpeechMass`: the model's mean non-blank probability over the frames that hold sound (energy), target-free, so a faint devoiced ス clears it while noise does not; below it, score 0 with `why: 'nothing like speech heard'`. Japanese only, measured on the evaluation set's single kana against white, brown, pink, breath-like, hum and click noises: right single kana 0.052 and up (0.131 with 2 s of silence around them, 0.112 with a click a second before), noises 0.030 at most; floor 0.04. No right single kana is gated, and the Japanese evaluation is unchanged (85/2/41 at 0.5). Mandarin has none: ZIPA hears phones in noise (non-blank mass about 0.84, above real syllables), so single Mandarin syllables stay ungated against noise (#21). Both the model and the accent scorer.

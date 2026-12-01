@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createTemplateScorer, DEFAULT_TOLERANCE, score, TEMPLATE_DEFAULTS } from '../src';
 import { classifyTone, contour, semitoneTrack } from '../src/dsp/tone';
 import { pitchTrack } from '../src/dsp/yin';
+import { seededRandom } from '../src/eval/degrade';
 import { synth } from './synth';
 
 const A = { from: [700, 1200], to: [700, 1200], f0: [140, 140] } as const;
@@ -30,6 +31,17 @@ describe('score', () => {
     expect((await score(silence, { reference: mk(A) })).score).toBe(0);
     await expect(score(mk(A), { reference: mk(A) }, { tolerance: 2 })).rejects.toThrow(/tolerance/);
     await expect(score(mk(A), {})).rejects.toThrow(/reference/);
+  });
+  it('noise with energy but no voice scores 0 (no voice heard), unless the target may be voiceless', async () => {
+    const rnd = seededRandom(5);
+    const noise = { samples: Float32Array.from({ length: 16000 }, () => (rnd() - 0.5) * 0.4), sampleRate: 16000 };
+    const target = { reference: mk(A), competitors: [mk(B)] };
+    const r = await score(noise, { ...target, text: 'カ', lang: 'ja' });
+    expect([r.score, r.pass, r.detail.why]).toEqual([0, false, 'no voice heard']);
+    // ス said alone may be fully devoiced: no voice is no reason to reject it.
+    expect((await score(noise, { ...target, text: 'ス', lang: 'ja' })).detail.why).not.toBe('no voice heard');
+    // A voice passes the gate.
+    expect((await score(mk(A), { ...target, text: 'カ', lang: 'ja' })).detail.why).toBeUndefined();
   });
   it('accepts an injected scorer', async () => {
     const r = await score(mk(A), {}, { scorer: () => ({ score: 0.42, pass: false, units: [], detail: {} }) });

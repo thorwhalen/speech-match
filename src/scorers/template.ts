@@ -19,6 +19,7 @@ import { activity } from '../dsp/vad';
 import { pitchTrack } from '../dsp/yin';
 import type { Audio, MatchResult, Scorer, Target, UnitScore } from '../types';
 import { spokenTones, parsePinyin, unitsOf } from '../units';
+import { japanesePhones } from '../model/phones';
 
 /** Every tunable of the default scorer, in one place. */
 export interface TemplateConfig {
@@ -55,6 +56,15 @@ export interface TemplateConfig {
   passSpan: number;
   /** Seconds of silence assumed to wrap the speech: a clip with no speech scores 0. */
   minSpeechFrames: number;
+  /**
+   * Share of the speech span's frames that carry a pitch, below which nothing like a voice was heard
+   * (noise, a breath, a tap): score 0 with `why: 'no voice heard'`. Speech has voiced frames, noise has
+   * none (measured on the evaluation set: right answers 0.22 and up, white, brown, pink, breath-like,
+   * click, burst and 50 Hz hum noises 0). A target that is one kana whose vowel may be devoiced (ス, ツ,
+   * キ…) is exempt: said alone it can have no voiced frame at all. A tone in the voice range (a hum at
+   * 150 Hz, a whistle) has a pitch and is not caught.
+   */
+  minVoiced: number;
   /** Reference segmentation into units: weight of spectral change vs energy (0: energy valleys only), and of the equal-length prior (see `segment`), for syllables and for morae (near-isochronous). */
   segChange: number;
   segLengthPrior: number;
@@ -93,6 +103,7 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   passBase: 0.75,
   passSpan: 0.5,
   minSpeechFrames: 8,
+  minVoiced: 0.1,
   segChange: 0,
   segLengthPrior: 1.5,
   segLengthPriorMora: 5,
@@ -195,6 +206,8 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
     const attempt = prepare(audio, cfg, cfg.warps, features);
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
+    const voiced = voicedShare(attempt);
+    if (voiced < cfg.minVoiced && !mayBeVoiceless(target)) return { ...empty('no voice heard'), detail: { why: 'no voice heard', voiced } };
     const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1], features), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
     const { a: best, ref } = toRefs.reduce((b, x) => (x.a.cost < b.a.cost ? x : b));
@@ -236,6 +249,25 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
 }
 
 type UnitOut = UnitScore & { detailTone?: number };
+
+/** Share of the speech span's frames with a pitch (the semitone track is null where there is none). */
+function voicedShare(p: Prepared): number {
+  const n = p.to - p.from + 1;
+  if (n <= 0) return 0;
+  let v = 0;
+  for (let i = p.from; i <= p.to; i++) if (p.st[i] !== null && p.st[i] !== undefined) v++;
+  return v / n;
+}
+
+/** A single kana whose vowel may be devoiced (ス, ツ, キ…): said alone it may carry no voiced frame. */
+function mayBeVoiceless(target: Target): boolean {
+  const lang = (target.lang ?? '').toLowerCase().split('-')[0];
+  if (lang !== 'ja') return false;
+  const units = unitsOf(target);
+  if (units.length !== 1 || units[0]!.kind !== 'mora') return false;
+  const slots = japanesePhones([units[0]!.label])[0];
+  return !!slots?.some((s) => s.optional);
+}
 
 /** A tone gate is on only for a finite number (a config that went through JSON turns Infinity into null). */
 export const gateOn = (g: unknown): g is number => typeof g === 'number' && Number.isFinite(g);
