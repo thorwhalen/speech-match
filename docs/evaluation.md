@@ -166,3 +166,31 @@ Issue #4 asked for a learned tone comparison. What was built and measured:
 - **The last unit now runs to the end of the speech** in the model scorer (CTC stopped it at its last phone spike, cutting its contour and duration short). That alone moved the model scorer on this set from 93/2/43 to 94/2/44 at 0.5 (ROC area 0.991, near-miss 0.899, wrong unit found 91%); the v0.5 figures above are as they were then.
 - **The heard tone** is now the expected one when the comparison says they match, else the learned classifier's guess (it was always the textbook shapes' guess, which named the right tone half the time, so a matching tone could be reported as another).
 
+## Accent (v0.8)
+
+Issue #5 asked for a graded accent score per phone and utterance, against native distributions. `createAccentScorer()` gives each expected phone its goodness of pronunciation (best path with it, minus with anything or nothing in its place) and places it among natives: its percentile in the native distribution of the same phone (deciles kept per model, the pooled `*` for phones with under 20 native samples; a mid-rank percentile: the share of natives below plus half of those equal, values within 0.05 nats counting as equal, since most native phones score exactly 0). Mandarin syllables add a tone entry (log P(expected tone) from the learned tone classifier). Phone score = min(1, 2 x percentile), utterance score = the mean; a phone under the native 5th percentile is flagged.
+
+- **Native statistics** (`scripts/native-gop.ts`, through the same `nativeSamples` the library exports): Mandarin from the tone clips (both Mac voices, 40 syllables none of the evaluation words use, alone and in pairs, three rates), Japanese from `scripts/make-native-clips.ts` (the Mac voice saying 240 seeded random words of 69 kana, some with ン, ッ (only before a voiceless obstruent), ー, three rates). The tone values come from a classifier trained on the same clips, so the native tone range is, if anything, too narrow.
+- **Same voices**: the native statistics come from the very voices the evaluation set is made of (Kyoko; Tingting and Meijia), on other words (no Mandarin syllable in common; 4 of the 16 Japanese words, short ones such as a single kana, occur inside the random native words). The numbers below are therefore a best case: the voices are known to the statistics.
+- **On the evaluation set** (`npx tsx scripts/eval-accent.ts <set>`; below): right words 0.82 on average (Mandarin 0.87, Japanese 0.68), 1% of their phones flagged (Mandarin 1%, Japanese 4%; noise flags more, 9% in Japanese). Japanese scores lower because its native statistics are one voice at three rates: a phone a little short of how that voice says it already sits below most of them. Near misses with a syllable or mora swapped are found well (Mandarin spliced: ROC area 0.938, the lowest unit is the wrong one 98% of the time, a flagged phone in it 95%); tone-only near misses less so (ROC area 0.628, lowest unit right 70%, flagged 33%), and before the tone entries were added the phones alone could not see them at all (ROC area 0.43).
+- **On real recordings of a native speaker** (voice-shifted and noisy copies of a teacher's clips; private, not shipped), the synthetic native statistics flagged many more phones than on the synthetic set and the speaker scored clearly below the synthetic natives. Statistics built from the same speaker's other words (`buildNativeTable`, `--own`: each word left out of its own statistics) flagged far fewer phones and closed part of the gap in score, not all of it. For an app, the teacher's recordings are the native reference to use.
+- **What remains:** accent as people hear it. The real check is learners' recordings rated by a native speaker, which only the owner can provide (filed as a manual task, with the learner recordings for #7).
+
+```
+group | right words: mean accent, phones flagged | near misses: mean accent, AUC right vs near, lowest unit = wrong one, a flagged phone in the wrong unit
+all                484 right: 0.82, flagged 1% | 206 near: 0.55, AUC 0.824, lowest=wrong 88%, flagged in wrong unit 77%
+ja                 144 right: 0.68, flagged 4% | 56 near: 0.51, AUC 0.740, lowest=wrong 79%, flagged in wrong unit 63%
+zh                 340 right: 0.87, flagged 1% | 150 near: 0.56, AUC 0.866, lowest=wrong 92%, flagged in wrong unit 83%
+ja/clean           32 right: 0.71, flagged 3% | 8 near: 0.54, AUC 0.777, lowest=wrong 63%, flagged in wrong unit 13%
+ja/voice-down      32 right: 0.72, flagged 1%
+ja/voice-up        32 right: 0.74, flagged 5%
+ja/noise           32 right: 0.57, flagged 9%
+ja/spliced         16 right: 0.68, flagged 2% | 48 near: 0.51, AUC 0.776, lowest=wrong 81%, flagged in wrong unit 71%
+zh/clean           70 right: 0.91, flagged 0% | 30 near: 0.90, AUC 0.628, lowest=wrong 70%, flagged in wrong unit 33%
+zh/voice-down      70 right: 0.92, flagged 0%
+zh/voice-up        70 right: 0.87, flagged 1%
+zh/noise           70 right: 0.80, flagged 2%
+zh/spliced         60 right: 0.86, flagged 1% | 120 near: 0.48, AUC 0.938, lowest=wrong 98%, flagged in wrong unit 95%
+zh/voice tingting  28 right: 0.92, flagged 1% | 12 near: 0.89, AUC 0.683, lowest=wrong 67%, flagged in wrong unit 50%
+zh/voice meijia    42 right: 0.91, flagged 0% | 18 near: 0.90, AUC 0.597, lowest=wrong 72%, flagged in wrong unit 22%
+```

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Accent scoring in `speech-match/model`: `createAccentScorer()` returns per-phone goodness of pronunciation placed among native renditions (native percentile, `deviates` below the 5th), per-unit and utterance scores, and for Mandarin a tone entry per syllable. Native statistics ship per model (`NATIVE_GOP`, from synthetic voices; `scripts/` rebuilds them); `buildNativeTable()` measures them from your own native recordings (recommended: a teacher's; one speaker per table, the base only where your renditions are too few to pool), `nativeSamples()` gives one rendition's values. Passing `native` for one model leaves the shipped statistics in place for the others.
+
 ## 0.7.0
 
 - Tones: `toneMethod` (`auto` default, `contour`, `learned`) in both the template and the model scorer, through one shared `scoreTone`. `learned` uses a tone classifier and a pair comparison ("same tone?") trained on the macOS Mandarin voices (`scripts/` builds the data and trains; weights in `src/dsp/tone-model.ts`). `auto` compares with the reference's contour when there is one and uses the classifier without one, which is what measured best on the evaluation set (docs/evaluation.md).

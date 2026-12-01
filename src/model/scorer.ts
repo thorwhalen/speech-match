@@ -85,7 +85,7 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const SR = 16000;
 
 /** Expected phone slots per unit, or null when the language or a unit is not covered. */
-function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
+export function unitPhones(target: Target, lang: string): PhoneSlot[][] | null {
   const specs = unitsOf(target);
   if (!specs.length || specs.some((s) => s.kind === 'word')) return null;
   const per = lang === 'ja' ? japanesePhones(specs.map((s) => s.label)) : lang === 'zh' ? parsePinyin(target.text ?? '').map((s) => mandarinPhones(s.base)) : null;
@@ -254,7 +254,7 @@ async function prepareClip(audio: Audio, model: PhoneModel): Promise<Prepared> {
  * Flatten unit phones into CTC slots (token ids), with optional word-boundary slots for models that
  * have one. Null when a phone has no spelling in the model's vocabulary (the scorer then falls back).
  */
-function toSlots(phones: PhoneSlot[][], model: PhoneModel): { slots: Slot[]; unitOf: number[] } | null {
+export function toSlots(phones: PhoneSlot[][], model: PhoneModel): { slots: Slot[]; unitOf: number[] } | null {
   const boundary = model.vocab.indexOf('▁');
   const slots: Slot[] = [];
   const unitOf: number[] = [];
