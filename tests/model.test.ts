@@ -247,6 +247,18 @@ describe('createModelScorer (fake model)', () => {
     expect(r.detail.why).not.toBe('nothing like speech heard');
   });
 
+  it('a single Mandarin syllable needs a voice: noise is rejected, a voiced syllable is not', async () => {
+    const zh = createModelScorer({ models: { zh: fakeModel(heardMap, ZIPA_SMALL.vocab, 'fake-zipa@voice') } });
+    const voiced = await score(clip('▁ m a'), { text: 'mā', lang: 'zh' }, { scorer: zh }); // the test clips are a steady sine: voiced
+    expect(voiced.detail.why).toBeUndefined();
+    const { seededRandom } = await import('../src/eval/degrade');
+    const rnd = seededRandom(9);
+    const noise = { samples: Float32Array.from({ length: 16000 + 333 }, () => (rnd() - 0.5) * 0.4), sampleRate: 16000 };
+    // (the real model hears phones in noise; the voice floor does not depend on what it hears)
+    const r = await score(noise, { text: 'mā', lang: 'zh' }, { scorer: zh });
+    expect([r.score, r.detail.why]).toEqual([0, 'no voice heard']);
+  });
+
   it('a floor passed for one language leaves the others at their defaults', async () => {
     const { mergeFloors, confidenceFloor, MODEL_DEFAULTS } = await import('../src/model/scorer');
     const merged = mergeFloors(MODEL_DEFAULTS.minConfidence, { ja: 0.05 });
