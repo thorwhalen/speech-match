@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- `createPosteriorgramScorer()` in `speech-match/model`: the default's DTW method on the phone models' posteriors (blank dropped, renormalised) instead of MFCCs; needs a reference, any language, no text needed; falls back to the model-backed scorer without a reference. On the evaluation set: best of the three on a voice unlike the reference's, and strictest on near misses at a given pass rate; weaker than the default at telling Japanese words apart (top-1 86% against 96%). Its no-competitor cost curve is recalibrated for the posterior distance (`POSTERIORGRAM_DEFAULTS`).
+- `createTemplateScorer(config, { features, distance })`: the template's frame features and DTW frame distance are now seams (defaults unchanged: MFCCs, Euclidean); `dtw()` takes a `distance`.
+- `createModelScorer`'s `models` accepts `*` for any language; CLI `--scorer posteriorgram`; `speech-match/node` adds `createPosteriorgramScorerNode`.
+
 ## 0.5.0
 
 - `speech-match/model`: a model-backed scorer, `createModelScorer()`, for the `scorer` argument. Phone recognisers (Japanese HuBERT phoneme CTC, Apache-2.0; ZIPA-CR small for Mandarin, CC-BY-4.0) score each unit goodness-of-pronunciation style from a CTC alignment of the expected phones: no reference or competitors needed, so it does not depend on the learner sounding like the teacher. Mandarin tones still from pitch. Models are fetched at runtime (pinned revisions) and cached, never bundled; onnxruntime-web (browser) or onnxruntime-node are optional peer dependencies. Parts are exported: `loadPhoneModel`, the model specs, `ctcForward` / `ctcAlign`, the kana and pinyin phone tables, and a Kaldi-style filterbank matching lhotse.

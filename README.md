@@ -1,6 +1,6 @@
 # speech-match
 
-Did the learner say the word? `score(audio, target, { tolerance })` answers in the browser, with no model to download and a tolerance you tune. An optional model-backed scorer (`speech-match/model`) judges the phones themselves, independently of the speaker.
+Did the learner say the word? `score(audio, target, { tolerance })` answers in the browser, with no model to download and a tolerance you tune. Optional model-backed scorers (`speech-match/model`) judge the phones themselves, independently of the speaker.
 
 ```ts
 import { score } from 'speech-match';
@@ -86,6 +86,19 @@ On the same TTS set, against the default (Mandarin and Japanese together):
 
 On this set the default has an advantage it will not have with learners: most attempts are the reference's own voice, resampled or sped up. On the one other voice (Mandarin, Taiwan) the model scorer is ahead: ROC area 0.999 against 0.997, near-miss ROC area 0.920 against 0.881, the right word top-scoring 98% against 94%, and at tolerance 0.25 it passes 83% of right words against 56%. It finds the wrong unit in 89% of near misses (default 87%), and unit boundaries land 24 ms from the truth (default 17 ms; Japanese 14 ms, better than the default's 16). Its weak spot is very fast speech, where the recogniser mishears (Japanese right words pass 85% at 0.5). Details and per-condition numbers: [docs/evaluation.md](docs/evaluation.md).
 
+### Posteriorgram DTW
+
+```ts
+import { createPosteriorgramScorer } from 'speech-match/model';
+
+const scorer = createPosteriorgramScorer();   // same models, same cache
+await score(attempt, { reference, competitors, text, lang }, { scorer });
+```
+
+The default's method (DTW against the reference, compared with the competitors, units carried over from the reference, tones from pitch) on the phone models' per-frame posteriors instead of MFCCs (the CTC blank left out and each frame renormalised over the phones). Two voices saying the same word differ in spectrum but much less in phone posteriors. It needs a reference, works in any language (ZIPA is a universal phone recogniser) and needs no target text. Without a reference it falls back to the model-backed scorer above. The template's two seams it uses are public: `createTemplateScorer(config, { features, distance })`.
+
+On the same set it is strictest on near misses for the right words it passes, and the best of the three on a voice unlike the reference's; it is weaker than the default at telling Japanese words apart. Overall: near-miss ROC area 0.909 (default 0.902), the wrong unit found in 90% of near misses (87%), and at tolerance 0.25 it passes 91% of right words against the default's 74% with no more wrong words passing (0% at 0.25, 3% at 0.5); ROC area 0.997 (0.998), top-1 95% (96%), boundaries 24 ms (17 ms). Japanese: near misses pass 34% at 0.5 (default 52%), but the right word is top-scoring only 86% of the time (96%) and the near-miss ROC area is 0.902 (0.947). On the voice that is not the reference's: ROC area 1.000, near-miss ROC area 0.936 (default 0.881), top-1 99% (94%), and 92% of right words pass at 0.25 (56%). Give it competitors where you can: that is how it was measured; without them it falls back on an absolute cost curve calibrated for its own distance.
+
 ## CLI
 
 ```bash
@@ -93,6 +106,7 @@ speech-match score attempt.wav reference.wav --text "ma1" --lang zh --against ot
 speech-match make-tts-set ~/.local/share/speech-match/sets/tts-macos                     # macOS: an evaluation set from the system voices
 speech-match evaluate ~/.local/share/speech-match/sets/tts-macos                         # ROC, pass rates per tolerance, wrong-unit localisation
 speech-match evaluate ~/.local/share/speech-match/sets/tts-macos --scorer model           # the same with the model-backed scorer (needs onnxruntime-node)
+speech-match evaluate ~/.local/share/speech-match/sets/tts-macos --scorer posteriorgram   # or posteriorgram DTW
 ```
 
 `evaluate` works on any set folder (`set.json` + WAVs), e.g. your own recordings; `speech-match/node` has `loadSet`, `saveSet`, `readWav`, `writeWav`, and `evaluate()` itself is in the core.

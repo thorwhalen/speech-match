@@ -63,7 +63,7 @@ export const MODEL_DEFAULTS: ModelScorerConfig = {
 type ModelSource = PhoneModel | (() => Promise<PhoneModel>);
 
 export interface ModelScorerOptions extends Partial<ModelScorerConfig> {
-  /** Phone model per language. Default: Japanese HuBERT for `ja`, ZIPA for `zh`, loaded on first use. */
+  /** Phone model per language, `*` for any other (used when the language's phone table can be spelled in its vocabulary). Default: Japanese HuBERT for `ja`, ZIPA for `zh`, loaded on first use. */
   models?: Record<string, ModelSource>;
   /** How the default models load (runtime, byte source, progress). */
   load?: LoadOptions;
@@ -89,14 +89,15 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
   const sources: Record<string, ModelSource> = given ?? { ja: () => loadPhoneModel(JA_HUBERT, load), zh: () => loadPhoneModel(ZIPA_SMALL, load) };
   const loaded = new Map<string, Promise<PhoneModel>>();
   const modelFor = (lang: string) => {
-    const src = sources[lang];
+    const key = sources[lang] ? lang : '*';
+    const src = sources[key];
     if (!src) return null;
-    if (!loaded.has(lang)) {
+    if (!loaded.has(key)) {
       const p = typeof src === 'function' ? src() : Promise.resolve(src);
-      p.catch(() => loaded.delete(lang)); // a failed download can be retried
-      loaded.set(lang, p);
+      p.catch(() => loaded.delete(key)); // a failed download can be retried
+      loaded.set(key, p);
     }
-    return loaded.get(lang)!;
+    return loaded.get(key)!;
   };
 
   return async (audio, target, { tolerance }) => {
@@ -197,7 +198,8 @@ export function createModelScorer(opts: ModelScorerOptions = {}): Scorer {
 // Per audio clip and model: its log-probs and pitch, computed once (references and attempts recur, and
 // two scorers with different settings on the same model share the work).
 const prepared = new WeakMap<Audio, Map<string, Promise<Prepared>>>();
-function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
+/** A clip's model log-probabilities and pitch, computed once per clip and model (shared with the posteriorgram scorer). */
+export function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
   let m = prepared.get(audio);
   if (!m) prepared.set(audio, (m = new Map()));
   if (!m.has(model.id)) {
@@ -208,7 +210,7 @@ function prepare(audio: Audio, model: PhoneModel): Promise<Prepared> {
   return m.get(model.id)!;
 }
 
-interface Prepared {
+export interface Prepared {
   logp: Float32Array[];
   /** Seconds of silence added before the clip. */
   pad: number;

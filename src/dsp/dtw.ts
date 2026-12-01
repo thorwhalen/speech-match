@@ -1,5 +1,5 @@
 /**
- * Dynamic time warping between two feature sequences (Euclidean frame distance, steps
+ * Dynamic time warping between two feature sequences (Euclidean frame distance by default, steps
  * (1,0) (0,1) (1,1), a Sakoe-Chiba band). Returns the mean cost along the path and the path
  * itself, so a caller can read the cost over any span of either sequence.
  */
@@ -19,7 +19,9 @@ export const frameDistance = (a: Float64Array, b: Float64Array) => {
   return Math.sqrt(s / a.length);
 };
 
-export function dtw(a: Float64Array[], b: Float64Array[], { band = 0.4 }: { band?: number } = {}): DtwResult {
+export type FrameDistance = (a: Float64Array, b: Float64Array) => number;
+
+export function dtw(a: Float64Array[], b: Float64Array[], { band = 0.4, distance = frameDistance }: { band?: number; distance?: FrameDistance } = {}): DtwResult {
   const n = a.length;
   const m = b.length;
   if (!n || !m) return { cost: Infinity, path: [], stepCost: [] };
@@ -32,7 +34,7 @@ export function dtw(a: Float64Array[], b: Float64Array[], { band = 0.4 }: { band
   for (let i = 0; i < n; i++) {
     const jc = Math.round((i * (m - 1)) / Math.max(1, n - 1));
     for (let j = Math.max(0, jc - w); j <= Math.min(m - 1, jc + w); j++) {
-      const d = frameDistance(a[i]!, b[j]!);
+      const d = distance(a[i]!, b[j]!);
       local[i * m + j] = d;
       if (i === 0 && j === 0) {
         D[0] = d;

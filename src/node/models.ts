@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadPhoneModel, type LoadOptions } from '../model/onnx';
 import { createModelScorer, type ModelScorerOptions } from '../model/scorer';
+import { createPosteriorgramScorer, type PosteriorgramOptions } from '../model/posteriorgram';
 import type { FetchBytes, ModelSpec, OrtLike, PhoneModel } from '../model/types';
 
 export const defaultModelCacheDir = () => join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'speech-match', 'models');
@@ -50,4 +51,10 @@ export const loadPhoneModelNode = (spec: ModelSpec, opts: LoadOptions & { cacheD
 export const createModelScorerNode = (opts: ModelScorerOptions & { cacheDir?: string } = {}) => {
   const { cacheDir, load, ...rest } = opts;
   return createModelScorer({ ...rest, load: { ort: nodeOrt, fetchBytes: folderCache(cacheDir), ...load } });
+};
+
+/** `createPosteriorgramScorer` with Node defaults for loading the models (folder cache, onnxruntime-node). */
+export const createPosteriorgramScorerNode = (opts: PosteriorgramOptions & { cacheDir?: string } = {}) => {
+  const { cacheDir, load, ...rest } = opts;
+  return createPosteriorgramScorer({ ...rest, load: { ort: nodeOrt, fetchBytes: folderCache(cacheDir), ...load } });
 };
