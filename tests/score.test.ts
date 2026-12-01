@@ -42,6 +42,20 @@ describe('score', () => {
     expect((await score(noise, { ...target, text: 'ス', lang: 'ja' })).detail.why).not.toBe('no voice heard');
     // A voice passes the gate.
     expect((await score(mk(A), { ...target, text: 'カ', lang: 'ja' })).detail.why).toBeUndefined();
+    // A quiet room (low, filtered noise, as a mic hears when no one speaks) is no voice either, at every pole.
+    // Some of it sits above the old floor of 0.1: the new one (0.3) is what rejects it.
+    const shares: number[] = [];
+    for (let k = 0; k < 24; k++) {
+      let p = 0;
+      const pole = [0.9, 0.97, 0.99][k % 3]!;
+      const room = { samples: Float32Array.from({ length: 16000 }, () => (p = pole * p + 0.006 * (rnd() - 0.5))), sampleRate: 16000 };
+      const r = await score(room, target);
+      expect(r.detail.why).toBe('no voice heard');
+      shares.push(r.detail.voiced as number);
+    }
+    expect(Math.max(...shares)).toBeGreaterThan(0.1);
+    // A word whose morae are mostly devoiceable (ひとつ) gets a scaled floor, not an exemption.
+    expect((await score(noise, { ...target, text: 'ひとつ', lang: 'ja' })).detail.why).toBe('no voice heard');
     // A word all of whose morae may be devoiced is exempt too.
     expect((await score(noise, { ...target, text: 'ふく', lang: 'ja' })).detail.why).not.toBe('no voice heard');
     // A click far from a short voiced word does not dilute the voicing (only sounding frames count): over the

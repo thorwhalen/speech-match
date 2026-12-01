@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- `minVoiced` (template scorer) 0.1 → 0.3. A quiet room's noise (what a mic hears when no one speaks, filtered and amplified by the scorer's normalisation) reached a voiced share of up to 0.151, so about 1 in 9 such silences passed the 0.1 floor, and with `passIfNearest` some could pass as "nearest". Measured with the gate's definition: 674 right answers (evaluation set and real recordings of a teacher) 0.625 and up, the same with white noise at 6-12% of the peak added 0.619 and up, 200 quiet-room noises 0.151 at most. For Japanese the floor is scaled by the share of morae that cannot be devoiced (ひとつ: a third; ス, ツ, ふく: none), replacing the all-or-nothing exemption. The model scorer's separate floor for single Mandarin syllables stays 0.25 (measured on single syllables cut from words: 0.50 and up).
+
 ## 0.10.0
 
 - `passIfNearest` (template scorer, off by default): also pass an attempt that is closer to the target than to every competitor (`detail.nearest`), whatever its score, given at least `passIfNearestMin` (3) competitors. An encouraging rule for learner apps: a rough but recognisable try passes, another word does not when the app's other words are the competitors; silence and unvoiced noise are still rejected first. It overrides the worst-unit cap and the tone gate (a try with one syllable or tone wrong passes if still nearest), and a word outside the competitors can come out nearest by chance (about 1 in N+1), so give it every candidate word. Measured privately on a lesson of real recordings of a teacher (34 words, every other word as a competitor): the teacher's own clip played through a phone-quality channel passes 100%, another phrase 0%, silence 0%.

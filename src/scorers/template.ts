@@ -60,8 +60,8 @@ export interface TemplateConfig {
   /**
    * Share of the frames that hold sound with a voice-like periodicity (YIN clarity 0.5 or more, 70-1100 Hz),
    * below which nothing like a voice was heard (noise, a breath, a tap): score 0 with `why: 'no voice heard'`.
-   * Japanese whose every mora may be devoiced (ス, ツ, キ, ふく…) is exempt: said alone it can have no voiced
-   * frame at all. Whispering has no periodicity and is rejected, and a voice only below 70 Hz (deep creak) counts
+   * For Japanese the floor is scaled by the share of morae that cannot be devoiced (ひとつ: a third of it;
+   * ス, ツ, ふく: none, since said alone they can have no voiced frame at all). Whispering has no periodicity and is rejected, and a voice only below 70 Hz (deep creak) counts
    * as unvoiced; a tone in the voice range (a 150 Hz hum, a vibrato tone) is not caught.
    */
   minVoiced: number;
@@ -115,7 +115,7 @@ export const TEMPLATE_DEFAULTS: TemplateConfig = {
   passBase: 0.75,
   passSpan: 0.5,
   minSpeechFrames: 8,
-  minVoiced: 0.1,
+  minVoiced: 0.3,
   passIfNearest: false,
   passIfNearestMin: 3,
   segChange: 0,
@@ -223,7 +223,7 @@ export function createTemplateScorer(overrides: Partial<TemplateConfig> = {}, { 
     const empty = (why: string): MatchResult => ({ score: 0, pass: false, units: [], detail: { why } });
     if (attempt.to - attempt.from + 1 < cfg.minSpeechFrames) return empty('no speech heard');
     const voiced = attemptVoiced(attempt, cfg.sampleRate);
-    if (voiced < cfg.minVoiced && !mayBeVoiceless(target)) return { ...empty('no voice heard'), detail: { why: 'no voice heard', voiced } };
+    if (voiced < voiceFloor(target, cfg.minVoiced)) return { ...empty('no voice heard'), detail: { why: 'no voice heard', voiced } };
     const toRefs = refs.map((r) => ({ ref: prepare(r, cfg, [1], features), a: alignOnce(audio, attempt, r) })).filter((x): x is { ref: Prepared; a: NonNullable<typeof x.a> } => !!x.a);
     if (!toRefs.length) return empty('reference has no speech');
     const { a: best, ref } = toRefs.reduce((b, x) => (x.a.cost < b.a.cost ? x : b));
@@ -275,14 +275,19 @@ function attemptVoiced(p: Prepared, sampleRate: number): number {
   return voicedCache.get(p)!;
 }
 
-/** Japanese whose every mora may be devoiced (ス, ツ, キ, ふく…): said alone it may carry no voiced frame. */
-function mayBeVoiceless(target: Target): boolean {
+/**
+ * The voice floor for a target: `minVoiced`, scaled for Japanese by the share of morae that cannot be
+ * devoiced (ひとつ has one in three, so a third of the floor; ス, ツ, ふく have none, so no floor: said
+ * alone they can be voiceless). Other languages: `minVoiced` as is.
+ */
+function voiceFloor(target: Target, minVoiced: number): number {
   const lang = (target.lang ?? '').toLowerCase().split('-')[0];
-  if (lang !== 'ja') return false;
+  if (lang !== 'ja') return minVoiced;
   const units = unitsOf(target);
-  if (!units.length || units.some((u) => u.kind !== 'mora')) return false;
+  if (!units.length || units.some((u) => u.kind !== 'mora')) return minVoiced;
   const slots = japanesePhones(units.map((u) => u.label));
-  return slots.every((m) => !!m?.some((s) => s.optional));
+  const voicedMorae = slots.filter((m) => !m?.some((s) => s.optional)).length;
+  return minVoiced * (voicedMorae / units.length);
 }
 
 /** A tone gate is on only for a finite number (a config that went through JSON turns Infinity into null). */
