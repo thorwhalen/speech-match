@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Tones: `toneMethod` (`auto` default, `contour`, `learned`) in both the template and the model scorer, through one shared `scoreTone`. `learned` uses a tone classifier and a pair comparison ("same tone?") trained on the macOS Mandarin voices (`scripts/` builds the data and trains; weights in `src/dsp/tone-model.ts`). `auto` compares with the reference's contour when there is one and uses the classifier without one, which is what measured best on the evaluation set (docs/evaluation.md).
+- Neutral tones are scored: against the reference's contour, or without one by duration and pitch step from the previous syllable.
+- `toneGate` / `toneGateSlack`: optionally let a confident tone mismatch cap the syllable (off by default; measured).
+- The model scorer's `detail.units[]` carries `tone`, `toneHeard`, `toneConfidence`.
+- The model scorer's last unit runs to the end of the speech (its span, contour and duration), not to its last phone spike. The heard tone is the expected one when it matches, else the learned classifier's guess.
+
 ## 0.6.0
 
 - `createPosteriorgramScorer()` in `speech-match/model`: the default's DTW method on the phone models' posteriors (blank dropped, renormalised) instead of MFCCs; needs a reference, any language, no text needed; falls back to the model-backed scorer without a reference. On the evaluation set: best of the three on a voice unlike the reference's, and strictest on near misses at a given pass rate; weaker than the default at telling Japanese words apart (top-1 86% against 96%). Its no-competitor cost curve is recalibrated for the posterior distance (`POSTERIORGRAM_DEFAULTS`).
