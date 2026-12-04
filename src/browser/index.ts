@@ -3,6 +3,9 @@
  * Kept apart from the core so the core stays DOM-free.
  */
 import type { Audio } from '../types';
+import { speechWatch, type AutoStopOptions, type WatchState } from '../dsp/vad';
+
+export { AUTO_STOP, type AutoStopOptions } from '../dsp/vad';
 
 let ctx: AudioContext | undefined;
 
@@ -35,34 +38,95 @@ export function loadClip(url: string): Promise<Audio> {
 }
 
 export interface Listening {
-  /** Stop and return what was said. */
+  /** Stop (if not already stopped on its own) and return what was said. Safe to call more than once. */
   stop(): Promise<Audio>;
   cancel(): void;
 }
 
+/** Why a recording stopped on its own. */
+export type AutoStopReason = 'silence' | 'max';
+
+export interface ListenOptions {
+  constraints?: MediaTrackConstraints;
+  /**
+   * Stop on its own: after `silenceS` of silence once speech has started, and at `maxS` in any case
+   * (defaults `AUTO_STOP`: 1.5 s and 15 s). `false` turns the silence stop off; `maxS` still applies
+   * unless it is `Infinity`. Silence is judged with the scorer's own speech level (`speechLevel`).
+   */
+  autoStop?: AutoStopOptions | false;
+  /** Called once when the recording stops on its own (the microphone is already off): call `stop()` for the audio. */
+  onAutoStop?: (why: AutoStopReason) => void;
+  /** Called on every reading (about every 20 ms) with the watch's state, e.g. to show "listening" / "heard you". */
+  onState?: (state: WatchState) => void;
+}
+
+/** How often the level is read, in ms. */
+const POLL_MS = 20;
+
 /**
- * Listen on the microphone until `stop()`. Echo cancellation and noise suppression are OFF by
- * default: they distort exactly the features the scorer reads; `constraints` overrides.
+ * Listen on the microphone until `stop()`, or until it stops on its own (`autoStop`). Echo cancellation
+ * and noise suppression are OFF by default: they distort exactly the features the scorer reads;
+ * `constraints` overrides.
  */
-export async function listen({ constraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }: { constraints?: MediaTrackConstraints } = {}): Promise<Listening> {
+export async function listen({ constraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, autoStop = {}, onAutoStop, onState }: ListenOptions = {}): Promise<Listening> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') throw new Error('This browser cannot record here.');
   const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
   const rec = new MediaRecorder(stream);
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  const release = () => stream.getTracks().forEach((t) => t.stop());
-  rec.start();
-  return {
-    stop: () => new Promise((resolve, reject) => {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let source: MediaStreamAudioSourceNode | undefined;
+  const release = () => {
+    if (timer !== undefined) clearInterval(timer);
+    source?.disconnect();
+    stream.getTracks().forEach((t) => t.stop());
+  };
+  let done: Promise<Audio> | undefined;
+  const finish = (): Promise<Audio> =>
+    (done ??= new Promise((resolve, reject) => {
       rec.onstop = () => {
         release();
         decodeAudio(new Blob(chunks, { type: rec.mimeType })).then(resolve, reject);
       };
-      rec.stop();
-    }),
+      if (rec.state === 'inactive') rec.onstop(new Event('stop'));
+      else rec.stop();
+    }));
+  rec.start();
+  const watching = autoStop === false ? { silenceS: Infinity } : autoStop;
+  if (watching.silenceS !== Infinity || watching.maxS !== Infinity) {
+    ctx ??= new AudioContext();
+    void ctx.resume().catch(() => undefined);
+    source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const watch = speechWatch(watching);
+    let last = performance.now();
+    timer = setInterval(() => {
+      const now = performance.now();
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i]! * buf[i]!;
+      const state = watch.push(Math.sqrt(sum / buf.length), (now - last) / 1000);
+      last = now;
+      onState?.(state);
+      if (state === 'silence' || state === 'max') {
+        clearInterval(timer);
+        void finish().catch(() => undefined);
+        onAutoStop?.(state);
+      }
+    }, POLL_MS);
+  }
+  return {
+    stop: finish,
     cancel() {
+      if (done) return;
+      done = Promise.reject(new Error('cancelled'));
+      done.catch(() => undefined);
       rec.onstop = release;
-      rec.stop();
+      if (rec.state !== 'inactive') rec.stop();
+      else release();
     },
   };
 }

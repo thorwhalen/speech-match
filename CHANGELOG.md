@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- `listen()` stops on its own (`autoStop`, on by default): after `silenceS` (1.5 s) of silence once speech has started, and at `maxS` (15 s) in any case, so a learner need not press stop and a forgotten recording stays small. The silence clock starts only after `minSpeechS` (80 ms, the template scorer's `minSpeechFrames`) of speech-level sound, so a slow start is never cut, and a pause shorter than `silenceS` is kept. Speech is `speechLevel`, the level the scorer's trimming (`activity`) now also uses, so the recorder and the scorer agree on what silence is; a steady noise (loud frames less than `contrastDb`, 12 dB, above the floor) never starts the clock. `onAutoStop(why)` and `onState(state)` report it; `stop()` may be called after an auto-stop and returns the same audio. The pure watch is `speechWatch` in `src/dsp/vad.ts`.
+
 ## 0.10.1
 
 - `minVoiced` (template scorer) 0.1 → 0.3. A quiet room's noise (what a mic hears when no one speaks, filtered and amplified by the scorer's normalisation) reached a voiced share of up to 0.151, so about 1 in 9 such silences passed the 0.1 floor, and with `passIfNearest` some could pass as "nearest". Measured with the gate's definition: 674 right answers (evaluation set and real recordings of a teacher) 0.625 and up, the same with white noise at 6-12% of the peak added 0.619 and up, 200 quiet-room noises 0.151 at most. For Japanese the floor is scaled by the share of morae that cannot be devoiced (ひとつ: a third; ス, ツ, ふく: none), replacing the all-or-nothing exemption. The model scorer's separate floor for single Mandarin syllables stays 0.25 (measured on single syllables cut from words: 0.50 and up).
