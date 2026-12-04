@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.0
+
+- **Behaviour change:** `listen()` now stops on its own (`autoStop`, on by default). A caller that shows "recording" must pass `onAutoStop` and call `stop()` there. Otherwise its recording ends while its UI still says recording.
+- When it stops:
+  - after `silenceS` (2 s) of silence once speech has started;
+  - at `maxS` (20 s) in any case.
+- Defaults are in `AUTO_STOP`, which is frozen.
+- `{ silenceS: Infinity }` keeps only the cap; `autoStop: false` turns both off.
+- How it decides:
+  - Speech starts after `minSpeechS` (0.15 s) of sound `contrastDb` (12 dB) above the noise floor. That time is counted by what the analyser saw, not by the gaps between polls, so a tap does not start it.
+  - The floor is learnt from the readings before speech: after a `warmupS` of 0.2 s, without the microphone's start-up zeros. It is frozen once speech starts, so a long steady vowel is not cut.
+  - After the start, silence uses `speechLevel`'s formula, which the scorer's trimming (`activity`) now shares.
+  - Each reading costs constant time: a dB histogram, not a sort.
+- `onAutoStop(why)` fires once. `onState(state)` fires on each change, and a callback that throws does not stop the watch.
+- If the watch cannot be set up, recording still works without it.
+- The analyser window follows the sample rate.
+- `speechWatch`, `speechLevel`, `AUTO_STOP`, `AutoStopOptions` and `WatchState` are exported from the package root.
+
 ## 0.10.1
 
 - `minVoiced` (template scorer) 0.1 → 0.3. A quiet room's noise (what a mic hears when no one speaks, filtered and amplified by the scorer's normalisation) reached a voiced share of up to 0.151, so about 1 in 9 such silences passed the 0.1 floor, and with `passIfNearest` some could pass as "nearest". Measured with the gate's definition: 674 right answers (evaluation set and real recordings of a teacher) 0.625 and up, the same with white noise at 6-12% of the peak added 0.619 and up, 200 quiet-room noises 0.151 at most. For Japanese the floor is scaled by the share of morae that cannot be devoiced (ひとつ: a third; ス, ツ, ふく: none), replacing the all-or-nothing exemption. The model scorer's separate floor for single Mandarin syllables stays 0.25 (measured on single syllables cut from words: 0.50 and up).

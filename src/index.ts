@@ -10,4 +10,5 @@ export { createTemplateScorer, TEMPLATE_DEFAULTS, type TemplateConfig, type Temp
 export type { FrameDistance } from './dsp/dtw';
 export type { ToneMethod } from './dsp/tone-score';
 export { unitsOf, parsePinyin, parseMorae, spokenTones } from './units';
+export { AUTO_STOP, speechLevel, speechWatch, type AutoStopOptions, type WatchState } from './dsp/vad';
 export type { Audio, MatchResult, Scorer, ScoreOptions, Target, UnitScore } from './types';
