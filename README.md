@@ -21,7 +21,7 @@ r.pass;   // score >= the pass mark for this tolerance
 r.units;  // [{ label: 'nǐ', kind: 'syllable', score, expected: 'tone 3', heard: 'tone 2' }, ...]
 ```
 
-`listen()` stops on its own: 1.5 s after the learner stops speaking (the silence clock starts only once speech has been heard, so a slow start is never cut), and at 15 s in any case. Speech is the scorer's own speech level (`speechLevel`), so the two agree on what silence is. Tune with `listen({ autoStop: { silenceS: 2, maxS: 20 } })`, turn the silence stop off with `autoStop: false`, and react with `onAutoStop(why)` (`'silence'` or `'max'`; then call `mic.stop()` for the audio) and `onState(state)`.
+`listen()` stops on its own: 2 s after the learner stops speaking, and at 20 s in any case. The silence clock starts only once speech has been heard (sound 12 dB above the room's noise floor for 0.15 s), so a slow start is never cut and a pause shorter than 2 s is kept. Silence is judged with the scorer's formula (`speechLevel`), from the floor learnt before speech. **A caller that shows "recording" must pass `onAutoStop(why)`** (`'silence'` or `'max'`; then `mic.stop()` returns the audio), since the recording now ends without a press. Tune with `listen({ autoStop: { silenceS: 3, maxS: 30 } })`; `{ silenceS: Infinity }` keeps only the cap, `autoStop: false` turns both off. `onState(state)` reports changes (`'waiting'`, `'speaking'`, `'pause'`). The pure watch, `speechWatch`, is exported from the package root for tests and other inputs.
 
 ## How the default scores
 

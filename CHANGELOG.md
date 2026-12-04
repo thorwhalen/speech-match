@@ -2,7 +2,21 @@
 
 ## 0.11.0
 
-- `listen()` stops on its own (`autoStop`, on by default): after `silenceS` (1.5 s) of silence once speech has started, and at `maxS` (15 s) in any case, so a learner need not press stop and a forgotten recording stays small. The silence clock starts only after `minSpeechS` (80 ms, the template scorer's `minSpeechFrames`) of speech-level sound, so a slow start is never cut, and a pause shorter than `silenceS` is kept. Speech is `speechLevel`, the level the scorer's trimming (`activity`) now also uses, so the recorder and the scorer agree on what silence is; a steady noise (loud frames less than `contrastDb`, 12 dB, above the floor) never starts the clock. `onAutoStop(why)` and `onState(state)` report it; `stop()` may be called after an auto-stop and returns the same audio. The pure watch is `speechWatch` in `src/dsp/vad.ts`.
+- **Behaviour change:** `listen()` now stops on its own (`autoStop`, on by default). A caller that shows "recording" must pass `onAutoStop` and call `stop()` there. Otherwise its recording ends while its UI still says recording.
+- When it stops:
+  - after `silenceS` (2 s) of silence once speech has started;
+  - at `maxS` (20 s) in any case.
+- Defaults are in `AUTO_STOP`, which is frozen.
+- `{ silenceS: Infinity }` keeps only the cap; `autoStop: false` turns both off.
+- How it decides:
+  - Speech starts after `minSpeechS` (0.15 s) of sound `contrastDb` (12 dB) above the noise floor. That time is counted by what the analyser saw, not by the gaps between polls, so a tap does not start it.
+  - The floor is learnt from the readings before speech: after a `warmupS` of 0.2 s, without the microphone's start-up zeros. It is frozen once speech starts, so a long steady vowel is not cut.
+  - After the start, silence uses `speechLevel`'s formula, which the scorer's trimming (`activity`) now shares.
+  - Each reading costs constant time: a dB histogram, not a sort.
+- `onAutoStop(why)` fires once. `onState(state)` fires on each change, and a callback that throws does not stop the watch.
+- If the watch cannot be set up, recording still works without it.
+- The analyser window follows the sample rate.
+- `speechWatch`, `speechLevel`, `AUTO_STOP`, `AutoStopOptions` and `WatchState` are exported from the package root.
 
 ## 0.10.1
 
