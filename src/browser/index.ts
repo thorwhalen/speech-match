@@ -6,6 +6,7 @@ import type { Audio } from '../types';
 import { speechWatch, type AutoStopOptions, type WatchState } from '../dsp/vad';
 
 export { AUTO_STOP, type AutoStopOptions, type WatchState } from '../dsp/vad';
+export * from './recognize';
 
 let ctx: AudioContext | undefined;
 

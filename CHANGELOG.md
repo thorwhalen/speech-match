@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- A second, lighter judgment: did the speaker say the right thing, whatever their accent? `recognize` (in `speech-match/browser`, through the Web Speech API or any `Recognizer`) and `judgeAnswer` (in `speech-match/answer`), with French in the same entry and Chinese in `speech-match/answer/zh` (needs `pinyin-pro`).
+
 ## 0.11.1
 
 - A click or a tap well before (or after) a word is no longer part of the speech span. Right answers with a click 1.75 s before them passed 31% of the time with the template scorer; they now pass as without it. `activity` has two new options, `gap` (300 ms) and `burst` (80 ms).
