@@ -11,10 +11,14 @@ export interface ActivityOptions {
   pad?: number;
   /** Absolute floor below which nothing is speech (RMS). Default 0.002 (about -54 dBFS). */
   minRms?: number;
+  /** Sounding runs at most this many frames apart belong to one stretch. Default 30 (300 ms): a stop closure or ッ stays inside its word. */
+  gap?: number;
+  /** A stretch with at most this many sounding frames is a click or a tap when it stands alone beside a longer one. Default 8 (80 ms); 0 keeps everything. */
+  burst?: number;
 }
 
 export interface Activity {
-  /** Per frame: above the threshold. */
+  /** Per frame: above the threshold, and not part of an isolated burst. */
   active: Uint8Array;
   /** First and last frame of the speech span (inclusive, padded); `[0, -1]` when there is none. */
   start: number;
@@ -44,20 +48,32 @@ export function speechLevel(rms: ArrayLike<number>, { between = 0.35, minRms = 0
   return { threshold: Math.max(minRms, 10 ** ((floorDb + between * (peakDb - floorDb)) / 20)), floorDb, peakDb };
 }
 
+/**
+ * Clear the flags of isolated short bursts (a mic button's click, a tap): they would stretch the speech
+ * span over the silence between them and the word. Only when some other stretch is longer than `burst`,
+ * so a signal made of short sounds alone is kept as it is.
+ */
+function dropBursts(active: Uint8Array, gap: number, burst: number): void {
+  const stretches: number[][] = [];
+  for (let i = 0; i < active.length; i++) {
+    if (!active[i]) continue;
+    const last = stretches[stretches.length - 1];
+    if (last && i - last[last.length - 1]! - 1 <= gap) last.push(i);
+    else stretches.push([i]);
+  }
+  if (!stretches.some((s) => s.length > burst)) return;
+  for (const s of stretches) if (s.length <= burst) for (const i of s) active[i] = 0;
+}
+
 export function activity(x: Float32Array, grid: FrameGrid, opts: ActivityOptions = {}): Activity {
-  const { between = 0.35, pad = 3, minRms = 0.002 } = opts;
+  const { between = 0.35, pad = 3, minRms = 0.002, gap = 30, burst = 8 } = opts;
   const rms = frameRms(x, grid);
   const { threshold } = speechLevel(rms, { between, minRms });
   const active = new Uint8Array(rms.length);
-  let start = -1;
-  let end = -1;
-  for (let i = 0; i < rms.length; i++) {
-    if (rms[i]! >= threshold) {
-      active[i] = 1;
-      if (start < 0) start = i;
-      end = i;
-    }
-  }
+  for (let i = 0; i < rms.length; i++) if (rms[i]! >= threshold) active[i] = 1;
+  dropBursts(active, gap, burst);
+  const start = active.indexOf(1);
+  const end = active.lastIndexOf(1);
   if (start < 0) return { active, start: 0, end: -1, rms, threshold };
   return { active, start: Math.max(0, start - pad), end: Math.min(rms.length - 1, end + pad), rms, threshold };
 }
