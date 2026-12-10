@@ -1,6 +1,6 @@
 {
   "name": "speech-match",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "description": "Score a spoken word or syllable against a target, in the browser, with tunable tolerance: score(audio, target, {tolerance}) -> {score, per-unit detail}. Zero-download default (MFCC + DTW against a reference clip, cohort-normalised, plus Mandarin tone contours); the scorer is a pluggable argument.",
   "author": "Thor Whalen",
   "license": "MIT",
@@ -45,6 +45,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./answer": {
+      "types": "./dist/answer/index.d.ts",
+      "import": "./dist/answer/index.js"
+    },
+    "./answer/zh": {
+      "types": "./dist/answer/zh.d.ts",
+      "import": "./dist/answer/zh.js"
+    },
     "./browser": {
       "types": "./dist/browser/index.d.ts",
       "import": "./dist/browser/index.js"
@@ -72,13 +80,17 @@
   },
   "peerDependencies": {
     "onnxruntime-node": ">=1.20.0",
-    "onnxruntime-web": ">=1.20.0"
+    "onnxruntime-web": ">=1.20.0",
+    "pinyin-pro": ">=3.20.0"
   },
   "peerDependenciesMeta": {
     "onnxruntime-node": {
       "optional": true
     },
     "onnxruntime-web": {
+      "optional": true
+    },
+    "pinyin-pro": {
       "optional": true
     }
   },
@@ -87,6 +99,7 @@
     "esbuild": "^0.27.7",
     "onnxruntime-node": "^1.31.1",
     "onnxruntime-web": "^1.31.1",
+    "pinyin-pro": "^3.29.5",
     "playwright-core": "^1.65.1",
     "tsup": "^8.5.0",
     "typescript": "~5.8.2",

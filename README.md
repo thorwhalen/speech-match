@@ -55,6 +55,22 @@ It replays the history as a 2-down 1-up staircase: two passes in a row tighten b
 
 It is pure: the app stores the passes it already has, and chooses the scope (one word's history, a lesson's, everything). A record may carry the `tolerance` it was scored at: if the learner picked a tolerance by hand, the staircase restarts from there.
 
+## Did they say the right thing?
+
+`score` judges how an attempt sounds. When only the words matter, transcribe it and compare text:
+
+```ts
+import { recognize } from 'speech-match/browser';
+import { judgeAnswer } from 'speech-match/answer';
+import { chinese } from 'speech-match/answer/zh'; // needs `npm i pinyin-pro`
+
+const { transcripts } = await recognize({ lang: 'zh-CN' });
+const { pass, score, heard } = judgeAnswer(transcripts, '再见', { language: chinese() });
+```
+
+- `recognize` uses the browser's Web Speech API by default. The platform may send the audio to its maker (Apple, Google) to transcribe it, so tell your users. It rejects with `RecognitionUnavailable` (`unsupported`, `not-allowed`, `network`, `other`); hearing nothing is an empty list. Pass your own `Recognizer` as the second argument to use something else.
+- `judgeAnswer` takes a `language` (`plainWords` by default, `french`, `chinese()`) and a `leniency`, the share of the answer that must match (0.6). Words around the answer cost nothing.
+
 ## The seam
 
 The scorer is a keyword argument: `score(audio, target, { scorer })`, a function `(audio, target, { tolerance }) => MatchResult | Promise<MatchResult>`. `createTemplateScorer({...})` exposes every tunable of the default; for a learner app, `createTemplateScorer({ passIfNearest: true })` also passes any attempt closer to the target than to every competitor (give it the app's other words as competitors), which is encouraging without accepting another word of the list (it also lets a try with one tone or syllable wrong pass, and a word outside the list can come out nearest by chance: pass every candidate word).
