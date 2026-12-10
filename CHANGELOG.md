@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- A click or a tap well before (or after) a word is no longer part of the speech span. Right answers with a click 1.75 s before them passed 31% of the time with the template scorer; they now pass as without it. `activity` has two new options, `gap` (300 ms) and `burst` (80 ms).
+
 ## 0.11.0
 
 - **Behaviour change:** `listen()` now stops on its own (`autoStop`, on by default). A caller that shows "recording" must pass `onAutoStop` and call `stop()` there. Otherwise its recording ends while its UI still says recording.

@@ -105,3 +105,37 @@ describe('the watch and the scorer agree on what speech is', () => {
     expect(states.at(-1)).toBe('silence');
   });
 });
+
+describe('activity: a click away from the word is not part of it', () => {
+  const sr = 16000;
+  const grid = gridFor(sr);
+  /** Tone bursts at [startS, lengthS] over faint noise. */
+  const signal = (...parts: Array<[number, number]>) => {
+    const r = seededRandom(3);
+    const x = new Float32Array(3 * sr).map(() => 0.001 * (r() - 0.5));
+    for (const [at, len] of parts) for (let i = 0; i < len * sr; i++) x[Math.round(at * sr) + i]! += 0.3 * Math.sin(i / 5);
+    return x;
+  };
+  const seconds = (x: Float32Array, opts = {}) => {
+    const a = activity(x, grid, { pad: 0, ...opts });
+    return [(a.start * grid.hop) / sr, (a.end * grid.hop) / sr] as const;
+  };
+
+  it('drops a click long before or after the word', () => {
+    const [start, end] = seconds(signal([0.2, 0.005], [1.5, 0.4], [2.7, 0.01]));
+    expect(start).toBeCloseTo(1.5, 1);
+    expect(end).toBeCloseTo(1.9, 1);
+  });
+  it('keeps both sides of a closure, and a short release after one', () => {
+    const [start, end] = seconds(signal([1, 0.2], [1.45, 0.03]));
+    expect(start).toBeCloseTo(1, 1);
+    expect(end).toBeCloseTo(1.47, 1);
+  });
+  it('keeps two longer stretches however far apart', () => {
+    expect(seconds(signal([0.3, 0.2], [2, 0.2]))[0]).toBeCloseTo(0.3, 1);
+  });
+  it('keeps everything when nothing is longer than a click, or with burst 0', () => {
+    expect(seconds(signal([0.3, 0.01], [2, 0.01]))[0]).toBeCloseTo(0.3, 1);
+    expect(seconds(signal([0.2, 0.005], [1.5, 0.4]), { burst: 0 })[0]).toBeCloseTo(0.2, 1);
+  });
+});
