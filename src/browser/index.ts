@@ -78,6 +78,21 @@ const safely = <A extends unknown[]>(f: ((...a: A) => void) | undefined, ...a: A
 };
 
 /**
+ * A recorder that is recording `stream`. When it cannot start (its constructor or `start()` throws), the
+ * microphone is released before the error goes on: the caller gets no handle to release it with.
+ */
+function startRecorder(stream: MediaStream): MediaRecorder {
+  try {
+    const rec = new MediaRecorder(stream);
+    rec.start();
+    return rec;
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw e;
+  }
+}
+
+/**
  * Listen on the microphone until `stop()`, or until it stops on its own (`autoStop`). Echo cancellation
  * and noise suppression are OFF by default: they distort exactly the features the scorer reads;
  * `constraints` overrides.
@@ -85,7 +100,7 @@ const safely = <A extends unknown[]>(f: ((...a: A) => void) | undefined, ...a: A
 export async function listen({ constraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, autoStop = {}, onAutoStop, onState }: ListenOptions = {}): Promise<Listening> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') throw new Error('This browser cannot record here.');
   const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
-  const rec = new MediaRecorder(stream);
+  const rec = startRecorder(stream);
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -99,6 +114,7 @@ export async function listen({ constraints = { echoCancellation: false, noiseSup
     source?.disconnect();
     stream.getTracks().forEach((t) => t.stop());
   };
+  rec.onstop = release; // the recorder may end by itself (an error, an unplugged microphone)
   let done: Promise<Audio> | undefined;
   const finish = (): Promise<Audio> =>
     (unwatch(), done ??= new Promise((resolve, reject) => {
@@ -109,7 +125,6 @@ export async function listen({ constraints = { echoCancellation: false, noiseSup
       if (rec.state === 'inactive') rec.onstop(new Event('stop'));
       else rec.stop();
     }));
-  rec.start();
   const watching = autoStop === false ? undefined : autoStop;
   if (watching && (watching.silenceS !== Infinity || watching.maxS !== Infinity)) {
     try {
