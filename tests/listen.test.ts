@@ -41,9 +41,9 @@ function fakeBrowser({ constructorFails = false, startFails = false } = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('listen', () => {
-  it.each([{ constructorFails: true }, { startFails: true }])('releases the microphone and throws when the recorder cannot start: %o', async (fault) => {
+  it.each([{ constructorFails: true, startFails: false }, { constructorFails: false, startFails: true }])('releases the microphone and throws when the recorder cannot start: %o', async (fault) => {
     const { track } = fakeBrowser(fault);
-    await expect(listen({ autoStop: false })).rejects.toThrow(/Error/);
+    await expect(listen({ autoStop: false })).rejects.toThrow(fault.startFails ? 'InvalidStateError' : 'NotSupportedError');
     expect(track.live).toBe(false);
   });
 
@@ -55,11 +55,12 @@ describe('listen', () => {
     expect(track.live).toBe(false);
   });
 
-  it('stop() returns what was said before the microphone was unplugged', async () => {
+  it('a recorder that ends by itself releases the microphone, and stop() still returns what was said', async () => {
     const { track, recorders } = fakeBrowser();
     const listening = await listen({ autoStop: false });
     recorders[0]!.stop();
     await Promise.resolve();
+    expect(track.live).toBe(false);
     expect((await listening.stop()).samples).toHaveLength('sound'.length);
     expect(track.live).toBe(false);
   });

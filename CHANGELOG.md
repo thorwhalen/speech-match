@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `listen()` releases the microphone when the recorder cannot start (`MediaRecorder` throws in its constructor or in `start()`). It used to stay on, with nothing to turn it off with.
+- `listen()` releases the microphone when the recorder cannot start (`MediaRecorder` throws in its constructor or in `start()`). It used to stay on, with nothing to turn it off with. It also releases it when the recorder ends by itself (an error, an unplugged microphone); `stop()` still returns what was recorded.
 
 ## 0.11.0
 

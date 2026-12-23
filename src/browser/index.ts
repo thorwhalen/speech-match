@@ -114,6 +114,7 @@ export async function listen({ constraints = { echoCancellation: false, noiseSup
     source?.disconnect();
     stream.getTracks().forEach((t) => t.stop());
   };
+  rec.onstop = release; // the recorder may end by itself (an error, an unplugged microphone)
   let done: Promise<Audio> | undefined;
   const finish = (): Promise<Audio> =>
     (unwatch(), done ??= new Promise((resolve, reject) => {
