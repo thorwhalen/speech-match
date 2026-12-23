@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `listen()` releases the microphone when the recorder cannot start (`MediaRecorder` throws in its constructor or in `start()`). It used to stay on, with nothing to turn it off with.
+
 ## 0.11.0
 
 - **Behaviour change:** `listen()` now stops on its own (`autoStop`, on by default). A caller that shows "recording" must pass `onAutoStop` and call `stop()` there. Otherwise its recording ends while its UI still says recording.
